@@ -1,5 +1,5 @@
 name: Build APK
-run-name: Build APK 3.11.0 (${{ github.sha }})
+run-name: Build APK 3.11.1 (${{ github.sha }})
 
 on:
   push:
@@ -3019,7 +3019,7 @@ jobs:
 
               private fun setText(m: Mod, s: Float, icon: Boolean) {
                   tp.typeface = face(m)
-                  tp.textSize = m.textSize * (Store.cfg.fontScale / 100f) * d * s * (if (icon) 1.15f else 1f)
+                  tp.textSize = m.textSize * (Store.cfg.fontScale / 100f) * d * s
                   val vv = vals[m.id]
                   tp.color = if (m.autoText && vv != null) (if (vv.active) vv.led else tc("inactive", Pal.GRAY)) else m.textColor
               }
@@ -3037,7 +3037,7 @@ jobs:
               private fun ringerVec(m: Mod, v: ModuleValue): Boolean =
                   (m.kind == Kind.RINGER || m.kind == Kind.VOLUME) && m.autoIcon && m.stateIcon(v.state).isEmpty()
 
-              private fun ringerSize(m: Mod, s: Float): Float = m.textSize * (Store.cfg.fontScale / 100f) * d * s * 1.2f
+              private fun ringerSize(m: Mod, s: Float): Float = m.textSize * (Store.cfg.fontScale / 100f) * d * s * 0.85f
 
               /** Wi‑Fi à arcs, Bluetooth et clé VPN : dessinés tant qu'aucun emoji n'est choisi pour l'état */
               private fun vecKind(m: Mod, v: ModuleValue): Boolean {
@@ -7316,8 +7316,8 @@ jobs:
                   applicationId = "com.example.island"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 42
-                  versionName = "3.11.0"
+                  versionCode = 43
+                  versionName = "3.11.1"
               }
 
               compileOptions {
