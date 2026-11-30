@@ -1,5 +1,5 @@
 name: Build APK
-run-name: Build APK 3.11.1 (${{ github.sha }})
+run-name: Build APK 3.11.2 (${{ github.sha }})
 
 on:
   push:
@@ -4135,6 +4135,7 @@ jobs:
               private var phase = 0f
               private var morphFrom: FloatArray? = null
               private var morphT = 1f
+              private var morphToMask = true
               private var morphAnim: ValueAnimator? = null
 
 
@@ -4241,10 +4242,11 @@ jobs:
               fun startMorph(from: FloatArray, toMask: Boolean, ms: Long, end: () -> Unit) {
                   cancelMorph()
                   morphFrom = from
-                  morphT = if (toMask) 0f else 1f
-                  val a = ValueAnimator.ofFloat(morphT, if (toMask) 1f else 0f)
+                  morphToMask = toMask
+                  morphT = 0f
+                  val a = ValueAnimator.ofFloat(0f, 1f)
                   a.duration = ms
-                  a.interpolator = AccelerateDecelerateInterpolator()
+                  a.interpolator = LinearInterpolator()
                   a.addUpdateListener {
                       morphT = it.animatedValue as Float
                       invalidate()
@@ -4302,6 +4304,21 @@ jobs:
                   }
                   p.close()
                   return p
+              }
+
+              /** Ressort légèrement sous-amorti : dépasse un peu la cible puis se stabilise (ouverture) */
+              private fun springOut(p: Float): Float {
+                  if (p <= 0f) return 0f
+                  if (p >= 1f) return 1f
+                  val e = Math.exp(-6.5 * p) * Math.cos(2.0 * Math.PI * 1.25 * p)
+                  return (1.0 - e).toFloat()
+              }
+
+              /** Ressort critique : démarre doucement, file, puis se pose sans rebond (fermeture) */
+              private fun settle(p: Float): Float {
+                  if (p <= 0f) return 0f
+                  if (p >= 1f) return 1f
+                  return (1.0 - (1.0 + 8.0 * p) * Math.exp(-8.0 * p)).toFloat()
               }
 
               private fun mix(a: Int, b: Int, t: Float): Int {
@@ -4374,11 +4391,24 @@ jobs:
                   val from = morphFrom
                   if (from != null) {
                       val to = outline(path, 0f, 0f)
-                      val t = morphT
+                      val p = morphT
+                      val lag = ((p - 0.15f) / 0.85f).coerceIn(0f, 1f)
+                      val sx: Float
+                      val sy: Float
+                      if (morphToMask) {
+                          // ouverture : la largeur part en premier avec un petit dépassement, la hauteur suit
+                          sx = springOut(p)
+                          sy = springOut(lag)
+                      } else {
+                          // fermeture : la hauteur se referme d'abord, la largeur suit et se pose sans rebond
+                          sy = 1f - settle(p)
+                          sx = 1f - settle(lag)
+                      }
+                      val t = ((sx + sy) / 2f).coerceIn(0f, 1f)
                       val mp = Path()
                       for (i in 0 until K) {
-                          val x = from[i * 2] + (to[i * 2] - from[i * 2]) * t
-                          val y = from[i * 2 + 1] + (to[i * 2 + 1] - from[i * 2 + 1]) * t
+                          val x = from[i * 2] + (to[i * 2] - from[i * 2]) * sx
+                          val y = from[i * 2 + 1] + (to[i * 2 + 1] - from[i * 2 + 1]) * sy
                           if (i == 0) mp.moveTo(x, y) else mp.lineTo(x, y)
                       }
                       mp.close()
@@ -7316,8 +7346,8 @@ jobs:
                   applicationId = "com.example.island"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 43
-                  versionName = "3.11.1"
+                  versionCode = 44
+                  versionName = "3.11.2"
               }
 
               compileOptions {
