@@ -1,5 +1,5 @@
 name: Build APK
-run-name: Build APK 3.11.3 (${{ github.sha }})
+run-name: Build APK 3.12.0 (${{ github.sha }})
 
 on:
   push:
@@ -569,11 +569,18 @@ jobs:
           /** Tous les réglages de la barre (stockés en JSON) */
           class Config(val j: JSONObject) {
               val mods = ArrayList<Mod>()
+              val tiles = ArrayList<Tile>()
 
               init {
                   val a = j.optJSONArray("mods")
                   if (a != null) {
                       for (i in 0 until a.length()) mods.add(Mod(a.getJSONObject(i)))
+                  }
+                  val ta = j.optJSONArray("tiles")
+                  if (ta != null) {
+                      for (i in 0 until ta.length()) tiles.add(Tile(ta.getJSONObject(i)))
+                  } else {
+                      tiles.add(Tile.create("Heure + secondes", Kind.TIME, Kind.TIME, 2, 10))
                   }
               }
 
@@ -1288,6 +1295,9 @@ jobs:
                   val a = JSONArray()
                   for (m in mods) a.put(m.j)
                   j.put("mods", a)
+                  val ta = JSONArray()
+                  for (t in tiles) ta.put(t.j)
+                  j.put("tiles", ta)
                   return j
               }
 
@@ -2715,6 +2725,11 @@ jobs:
               private val rect = RectF()
               private val ledPath = Path()
 
+              /** Zones des infos telles que dessinées (par type d'info) : sert à poser les zones d'appui des tuiles tiroir */
+              val hits = HashMap<String, RectF>()
+              private val hitsNew = HashMap<String, RectF>()
+              var onHits: (() -> Unit)? = null
+
               private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
               private var path = Path()
@@ -3663,6 +3678,32 @@ jobs:
                   return out
               }
 
+              private fun noteHit(m: Mod, x: Float, w: Float) {
+                  if (rot != 0 || w <= 0f || m.kind == Kind.SPACER) return
+                  val k = m.kind.name
+                  if (hitsNew.containsKey(k)) return
+                  val sx = x + m.shiftX * d
+                  hitsNew[k] = RectF(sx, 0f, sx + w, curLh)
+              }
+
+              private fun commitHits() {
+                  var changed = hits.size != hitsNew.size
+                  if (!changed) {
+                      for ((k, r) in hitsNew) {
+                          val o = hits[k]
+                          if (o == null || Math.abs(o.left - r.left) > 1.5f || Math.abs(o.right - r.right) > 1.5f || Math.abs(o.bottom - r.bottom) > 1.5f) {
+                              changed = true
+                              break
+                          }
+                      }
+                  }
+                  if (!changed) return
+                  hits.clear()
+                  for ((k, r) in hitsNew) hits[k] = RectF(r)
+                  val cb = onHits
+                  if (cb != null) post { cb() }
+              }
+
               /** Une moitié de barre : la zone a part du début, la zone b colle à la fin */
               private fun drawRegion(canvas: Canvas, a: List<Mod>, b: List<Mod>, start: Float, end: Float, cy: Float, gap: Float) {
                   val avail = end - start
@@ -3679,11 +3720,13 @@ jobs:
                   val gbs = if (b.size > 1) gap * s * (b.size - 1) else 0f
                   var x = start
                   for (i in a.indices) {
+                      noteHit(a[i], x, wa[i])
                       drawMod(canvas, a[i], x, cy, s)
                       x += wa[i] + gap * s
                   }
                   var xb = end - (wb.sum() + gbs)
                   for (i in b.indices) {
+                      noteHit(b[i], xb, wb[i])
                       drawMod(canvas, b[i], xb, cy, s)
                       xb += wb[i] + gap * s
                   }
@@ -3698,6 +3741,7 @@ jobs:
                   val h = (if (sideways) width else height).toFloat()
                   if (w <= 0f || h <= 0f) return
                   curLh = h
+                  hitsNew.clear()
                   canvas.save()
                   if (rot != 0) Rot.apply(canvas, rot, w, h)
 
@@ -3743,6 +3787,7 @@ jobs:
                       canvas.drawCircle(hxReal, hy, hr0, clearPaint)
                   }
                   canvas.restoreToCount(sc)
+                  commitHits()
                   if (Store.psEdit == "bs_" && c.shape == 8) {
                       val pn = c.psN("bs_")
                       val pxs = FloatArray(pn * 2)
@@ -5337,6 +5382,521 @@ jobs:
           }
           KOTLIN_EOF
 
+          mkdir -p app/src/main/java/com/example/island
+          cat > app/src/main/java/com/example/island/Tiles.kt <<'KOTLIN_EOF'
+          package com.example.island
+
+          import android.accessibilityservice.AccessibilityService
+          import android.content.Context
+          import android.graphics.Canvas
+          import android.graphics.Paint
+          import android.graphics.RectF
+          import android.graphics.Typeface
+          import android.os.Handler
+          import android.view.GestureDetector
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.WindowManager
+          import android.view.animation.PathInterpolator
+          import org.json.JSONObject
+          import java.util.UUID
+
+          /** Tuile tiroir : une tuile réglable qui s'ouvre juste sous la barre quand on appuie sur une info */
+          class Tile(val j: JSONObject) {
+              private fun gi(k: String, d: Int): Int = j.optInt(k, d)
+              private fun gb(k: String, d: Boolean): Boolean = j.optBoolean(k, d)
+              private fun gs(k: String, d: String): String = j.optString(k, d)
+              private fun p(k: String, v: Any) {
+                  j.put(k, v)
+                  Store.rev++
+              }
+
+              private fun kindOf(s: String): Kind = try {
+                  Kind.valueOf(s)
+              } catch (e: Exception) {
+                  Kind.TIME
+              }
+
+              val id: String
+                  get() = j.optString("id")
+
+              var name: String
+                  get() = gs("name", "Tuile")
+                  set(v) {
+                      p("name", v)
+                  }
+
+              var enabled: Boolean
+                  get() = gb("on", true)
+                  set(v) {
+                      p("on", v)
+                  }
+
+              /** Info de la barre qui ouvre la tuile quand on appuie dessus (nom d'un Kind) */
+              var trigger: String
+                  get() = gs("trig", "TIME")
+                  set(v) {
+                      p("trig", v)
+                  }
+
+              /** Contenu affiché dans la tuile (nom d'un Kind) */
+              var source: String
+                  get() = gs("src", "TIME")
+                  set(v) {
+                      p("src", v)
+                  }
+
+              /** Format du contenu (mêmes choix que l'info dans la barre) */
+              var option: Int
+                  get() = gi("opt", 2)
+                  set(v) {
+                      p("opt", v)
+                  }
+
+              var custom: String
+                  get() = gs("text", "")
+                  set(v) {
+                      p("text", v)
+                  }
+
+              /** Durée avant fermeture automatique, en secondes (0 = reste ouverte jusqu'à un nouvel appui) */
+              var secs: Int
+                  get() = gi("secs", 10)
+                  set(v) {
+                      p("secs", v)
+                  }
+
+              var w: Int
+                  get() = gi("w", 150)
+                  set(v) {
+                      p("w", v)
+                  }
+
+              var h: Int
+                  get() = gi("h", 44)
+                  set(v) {
+                      p("h", v)
+                  }
+
+              /** Distance entre le bas de la barre et la tuile, en dp */
+              var gap: Int
+                  get() = gi("gap", 6)
+                  set(v) {
+                      p("gap", v)
+                  }
+
+              var shiftX: Int
+                  get() = gi("dx", 0)
+                  set(v) {
+                      p("dx", v)
+                  }
+
+              var radius: Int
+                  get() = gi("r", 22)
+                  set(v) {
+                      p("r", v)
+                  }
+
+              var bg: Int
+                  get() = gi("bg", 0xFF000000.toInt())
+                  set(v) {
+                      p("bg", v)
+                  }
+
+              var fg: Int
+                  get() = gi("fg", 0xFFFFFFFF.toInt())
+                  set(v) {
+                      p("fg", v)
+                  }
+
+              var textSize: Int
+                  get() = gi("ts", 22)
+                  set(v) {
+                      p("ts", v)
+                  }
+
+              var bold: Boolean
+                  get() = gb("b", true)
+                  set(v) {
+                      p("b", v)
+                  }
+
+              var borderW: Int
+                  get() = gi("bw", 0)
+                  set(v) {
+                      p("bw", v)
+                  }
+
+              var borderColor: Int
+                  get() = gi("bc", 0xFF7C4DFF.toInt())
+                  set(v) {
+                      p("bc", v)
+                  }
+
+              /** Le texte prend la couleur de l'info (celle de sa LED) au lieu de la couleur fixe */
+              var autoColor: Boolean
+                  get() = gb("auto", false)
+                  set(v) {
+                      p("auto", v)
+                  }
+
+              val triggerKind: Kind
+                  get() = kindOf(trigger)
+
+              val sourceKind: Kind
+                  get() = kindOf(source)
+
+              /** Info utilisée pour calculer le contenu de la tuile (même calcul que dans la barre) */
+              fun contentMod(): Mod {
+                  val m = Mod.create(sourceKind, false)
+                  m.j.put("id", "t_" + id)
+                  m.opt = option
+                  if (sourceKind == Kind.CUSTOM) m.text = custom
+                  return m
+              }
+
+              companion object {
+                  fun newId(): String = UUID.randomUUID().toString().take(8)
+
+                  fun create(name: String, trig: Kind, src: Kind, opt: Int, secs: Int): Tile {
+                      val t = Tile(JSONObject())
+                      t.j.put("id", newId())
+                      t.j.put("name", name)
+                      t.j.put("trig", trig.name)
+                      t.j.put("src", src.name)
+                      t.j.put("opt", opt)
+                      t.j.put("secs", secs)
+                      return t
+                  }
+              }
+          }
+
+          /** La tuile elle-même : un rectangle arrondi avec un texte centré */
+          class TileView(ctx: Context) : View(ctx) {
+              private val d = ctx.resources.displayMetrics.density
+              private val bgP = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val bdP = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val tp = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val rect = RectF()
+
+              var text = ""
+              var bg = 0xFF000000.toInt()
+              var fg = 0xFFFFFFFF.toInt()
+              var bc = 0xFF7C4DFF.toInt()
+              var bw = 0
+              var radius = 22
+              var ts = 22
+              var bold = true
+
+              init {
+                  bdP.style = Paint.Style.STROKE
+                  tp.textAlign = Paint.Align.CENTER
+              }
+
+              override fun onDraw(canvas: Canvas) {
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  if (w <= 0f || h <= 0f) return
+                  val bwp = bw * d
+                  rect.set(bwp / 2f, bwp / 2f, w - bwp / 2f, h - bwp / 2f)
+                  val rr = minOf(radius * d, rect.height() / 2f)
+                  bgP.color = bg
+                  canvas.drawRoundRect(rect, rr, rr, bgP)
+                  if (bw > 0) {
+                      bdP.color = bc
+                      bdP.strokeWidth = bwp
+                      canvas.drawRoundRect(rect, rr, rr, bdP)
+                  }
+                  tp.color = fg
+                  tp.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                  var size = ts * d
+                  tp.textSize = size
+                  val maxW = w - 2f * (rr * 0.45f + 6f * d)
+                  while (size > 8f * d && tp.measureText(text) > maxW) {
+                      size -= d * 0.5f
+                      tp.textSize = size
+                  }
+                  canvas.drawText(text, w / 2f, h / 2f - (tp.ascent() + tp.descent()) / 2f, tp)
+              }
+          }
+
+          /** Gère les zones d'appui posées sur les infos de la barre et la tuile qui s'ouvre juste en dessous */
+          class TileHost(
+              private val svc: AccessibilityService,
+              private val wm: WindowManager,
+              private val bar: BarView,
+              private val engine: StatusEngine,
+              private val handler: Handler,
+              private val d: Float,
+              private val makeLp: (Int, Int, Boolean) -> WindowManager.LayoutParams,
+              private val barLp: () -> WindowManager.LayoutParams?,
+              private val rotation: () -> Int,
+              private val screenW: () -> Int
+          ) {
+              private val triggers = HashMap<String, View>()
+              private val triggerLps = HashMap<String, WindowManager.LayoutParams>()
+              private var active = false
+              private var view: TileView? = null
+              private var lp: WindowManager.LayoutParams? = null
+              private var openId: String? = null
+              private var content: Mod? = null
+              private var contentSig = ""
+              private var closeAt = 0L
+              private val easeOpen = PathInterpolator(0.2f, 0f, 0f, 1f)
+              private val easeClose = PathInterpolator(0.4f, 0f, 0.2f, 1f)
+
+              private val tick = object : Runnable {
+                  override fun run() {
+                      if (openId == null || view == null) return
+                      val now = System.currentTimeMillis()
+                      if (closeAt > 0L && now >= closeAt) {
+                          close(true)
+                          return
+                      }
+                      refreshText()
+                      handler.postDelayed(this, 1000L - (now % 1000L) + 5L)
+                  }
+              }
+
+              /** Les zones d'appui n'existent que quand la barre est visible */
+              fun setActive(on: Boolean) {
+                  if (active == on) return
+                  active = on
+                  if (!on) closeNow()
+                  sync()
+              }
+
+              /** Pose, déplace ou retire les zones d'appui selon la barre dessinée, et replace la tuile ouverte */
+              fun sync() {
+                  val c = Store.cfg
+                  val bl = barLp()
+                  val want = HashSet<String>()
+                  if (active && rotation() == 0 && bl != null) {
+                      for (t in c.tiles) {
+                          if (!t.enabled) continue
+                          val r = bar.hits[t.trigger] ?: continue
+                          want.add(t.id)
+                          placeTrigger(t, r, bl)
+                      }
+                  }
+                  for (k in triggers.keys.toList()) {
+                      if (!want.contains(k)) removeTrigger(k)
+                  }
+                  val oid = openId
+                  if (oid != null) {
+                      val t = c.tiles.firstOrNull { it.id == oid }
+                      if (t == null || !t.enabled) closeNow() else layoutTile(t, true)
+                  }
+              }
+
+              private fun placeTrigger(t: Tile, r: RectF, bl: WindowManager.LayoutParams) {
+                  val pad = (6f * d).toInt()
+                  val x = bl.x + r.left.toInt() - pad
+                  val y = bl.y
+                  val w = maxOf(1, r.width().toInt() + pad * 2)
+                  val h = maxOf(1, bl.height)
+                  val old = triggers[t.id]
+                  val oldLp = triggerLps[t.id]
+                  if (old != null && oldLp != null) {
+                      if (oldLp.x != x || oldLp.y != y || oldLp.width != w || oldLp.height != h) {
+                          oldLp.x = x
+                          oldLp.y = y
+                          oldLp.width = w
+                          oldLp.height = h
+                          try {
+                              wm.updateViewLayout(old, oldLp)
+                          } catch (e: Exception) {
+                          }
+                      }
+                      return
+                  }
+                  val tid = t.id
+                  val nv = View(svc)
+                  val l = makeLp(w, h, true)
+                  l.gravity = Gravity.TOP or Gravity.LEFT
+                  l.x = x
+                  l.y = y
+                  val gd = GestureDetector(svc, object : GestureDetector.SimpleOnGestureListener() {
+                      private var swiped = false
+
+                      override fun onDown(e: MotionEvent): Boolean {
+                          swiped = false
+                          return true
+                      }
+
+                      override fun onSingleTapUp(e: MotionEvent): Boolean {
+                          toggle(tid)
+                          return true
+                      }
+
+                      // un glissement vers le bas depuis l'info ouvre toujours le panneau de notifications
+                      override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+                          if (e1 != null && !swiped && e2.rawY - e1.rawY > 28f * d) {
+                              swiped = true
+                              svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+                          }
+                          return true
+                      }
+                  })
+                  nv.setOnTouchListener { _, e -> gd.onTouchEvent(e) }
+                  try {
+                      wm.addView(nv, l)
+                  } catch (e: Exception) {
+                      return
+                  }
+                  triggers[tid] = nv
+                  triggerLps[tid] = l
+              }
+
+              private fun removeTrigger(k: String) {
+                  val v = triggers.remove(k)
+                  triggerLps.remove(k)
+                  if (v != null) {
+                      try {
+                          wm.removeView(v)
+                      } catch (e: Exception) {
+                      }
+                  }
+              }
+
+              private fun toggle(id: String) {
+                  if (openId == id) close(true) else open(id)
+              }
+
+              private fun sig(t: Tile): String = t.source + "|" + t.option + "|" + t.custom
+
+              /** Ouvre la tuile : elle se déplie depuis l'info, sans fondu ni rebond */
+              fun open(id: String) {
+                  val t = Store.cfg.tiles.firstOrNull { it.id == id } ?: return
+                  if (barLp() == null) return
+                  closeNow()
+                  val tv = TileView(svc)
+                  val l = makeLp(10, 10, true)
+                  l.flags = l.flags or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+                  l.gravity = Gravity.TOP or Gravity.LEFT
+                  view = tv
+                  lp = l
+                  openId = id
+                  content = t.contentMod()
+                  contentSig = sig(t)
+                  layoutTile(t, false)
+                  refreshText()
+                  try {
+                      wm.addView(tv, l)
+                  } catch (e: Exception) {
+                      view = null
+                      lp = null
+                      openId = null
+                      content = null
+                      return
+                  }
+                  tv.setOnClickListener { close(true) }
+                  tv.scaleX = 0.6f
+                  tv.scaleY = 0.15f
+                  tv.animate().scaleX(1f).scaleY(1f).setDuration(220L).setInterpolator(easeOpen).start()
+                  val now = System.currentTimeMillis()
+                  closeAt = if (t.secs > 0) now + t.secs * 1000L else 0L
+                  handler.removeCallbacks(tick)
+                  handler.postDelayed(tick, 1000L - (now % 1000L) + 5L)
+              }
+
+              /** Ferme la tuile (avec une animation inverse de l'ouverture) */
+              fun close(animated: Boolean) {
+                  val v = view ?: return
+                  handler.removeCallbacks(tick)
+                  openId = null
+                  content = null
+                  if (!animated) {
+                      v.animate().cancel()
+                      removeTileView(v)
+                      return
+                  }
+                  v.setOnClickListener(null)
+                  v.isClickable = false
+                  v.animate().scaleX(0.6f).scaleY(0.15f).setDuration(160L).setInterpolator(easeClose).withEndAction {
+                      removeTileView(v)
+                  }.start()
+              }
+
+              private fun closeNow() {
+                  handler.removeCallbacks(tick)
+                  val v = view
+                  openId = null
+                  content = null
+                  if (v != null) {
+                      v.animate().cancel()
+                      removeTileView(v)
+                  }
+              }
+
+              private fun removeTileView(v: TileView) {
+                  try {
+                      wm.removeView(v)
+                  } catch (e: Exception) {
+                  }
+                  if (view === v) {
+                      view = null
+                      lp = null
+                  }
+              }
+
+              private fun layoutTile(t: Tile, relayout: Boolean) {
+                  val bl = barLp() ?: return
+                  val l = lp ?: return
+                  val v = view ?: return
+                  val w = (t.w * d).toInt()
+                  val h = (t.h * d).toInt()
+                  val r = bar.hits[t.trigger]
+                  val cx = if (r != null) bl.x + (r.left + r.right) / 2f else bl.x + bl.width / 2f
+                  val m = (8f * d).toInt()
+                  val x = (cx - w / 2f + t.shiftX * d).toInt().coerceIn(m, maxOf(m, screenW() - w - m))
+                  l.x = x
+                  l.y = bl.y + bl.height + (t.gap * d).toInt()
+                  l.width = maxOf(1, w)
+                  l.height = maxOf(1, h)
+                  v.pivotX = (cx - x).coerceIn(0f, w.toFloat())
+                  v.pivotY = 0f
+                  v.bg = t.bg
+                  v.bc = t.borderColor
+                  v.bw = t.borderW
+                  v.radius = t.radius
+                  v.ts = t.textSize
+                  v.bold = t.bold
+                  v.invalidate()
+                  if (relayout) {
+                      try {
+                          wm.updateViewLayout(v, l)
+                      } catch (e: Exception) {
+                      }
+                      val s = sig(t)
+                      if (s != contentSig) {
+                          contentSig = s
+                          content = t.contentMod()
+                          refreshText()
+                      }
+                  }
+              }
+
+              private fun refreshText() {
+                  val v = view ?: return
+                  val m = content ?: return
+                  val oid = openId ?: return
+                  val t = Store.cfg.tiles.firstOrNull { it.id == oid } ?: return
+                  val mv = engine.compute(m)
+                  v.text = if (mv.text.isEmpty()) "—" else mv.text
+                  v.fg = if (t.autoColor) mv.led else t.fg
+                  v.invalidate()
+              }
+
+              fun stop() {
+                  closeNow()
+                  for (k in triggers.keys.toList()) removeTrigger(k)
+                  active = false
+              }
+          }
+          KOTLIN_EOF
+
           cat > app/src/main/java/com/example/island/BarController.kt <<'KOTLIN_EOF'
           package com.example.island
 
@@ -5388,6 +5948,19 @@ jobs:
               private var lastOff = false
               private var lastMaskShow = true
               private var haloAnim: ValueAnimator? = null
+
+              /** Tuiles tiroir : zones d'appui sur les infos de la barre, et tuile qui s'ouvre juste en dessous */
+              private val tiles = TileHost(
+                  svc, wm, bar, engine, handler, d,
+                  { w, h, t -> makeLp(w, h, t) },
+                  { barLp },
+                  { screenRot() },
+                  { portraitSize()[0] }
+              )
+
+              init {
+                  bar.onHits = { tiles.sync() }
+              }
 
               /** Choix fait d'un appui sur l'encoche : 1 masque forcé, 0 masque enlevé, -1 automatique */
               @Volatile
@@ -5534,6 +6107,7 @@ jobs:
               }
 
               fun stop() {
+                  tiles.stop()
                   engine.stop()
                   haloFxStop()
                   if (added) {
@@ -5671,6 +6245,7 @@ jobs:
 
                   updateVisibility()
                   refresh()
+                  tiles.sync()
               }
 
               fun refresh() {
@@ -5760,6 +6335,7 @@ jobs:
                   bar.syncAnim()
                   halo.syncAnim()
                   mask.syncAnim(maskShow)
+                  tiles.setActive(!off && !aod && st != Display.STATE_OFF)
 
                   // écran éteint ou en veille (AOD) : on arrête les mesures pour ne pas consommer de batterie
                   if (off || st == Display.STATE_OFF || aod) engine.stop() else engine.start()
@@ -5823,6 +6399,11 @@ jobs:
               }
 
               /** Bouton « Tester le rallumage du halo » : le halo s'éteint puis se rallume avec l'effet */
+              /** Bouton « Tester » d'une tuile tiroir : l'ouvre tout de suite */
+              fun testTile(id: String) {
+                  tiles.open(id)
+              }
+
               fun testHalo() {
                   if (!added) return
                   val c = Store.cfg
@@ -6051,6 +6632,10 @@ jobs:
 
               fun testHalo() {
                   controller?.testHalo()
+              }
+
+              fun testTile(id: String) {
+                  controller?.testTile(id)
               }
 
               fun detect(cb: (IntArray?) -> Unit) {
@@ -6326,7 +6911,7 @@ jobs:
               private lateinit var tabRow: LinearLayout
               private var tab = 0
               private val handler = Handler(Looper.getMainLooper())
-              private val tabNames = listOf("🎨 Forme", "🖌️ Style", "🎯 Objectif", "🧩 Infos", "⚙️ Options", "🌈 Couleurs", "📊 Historique 5G", "🕳️ Masque")
+              private val tabNames = listOf("🎨 Forme", "🖌️ Style", "🎯 Objectif", "🧩 Infos", "⚙️ Options", "🌈 Couleurs", "📊 Historique 5G", "🕳️ Masque", "🗂️ Tiroirs")
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
@@ -6498,6 +7083,112 @@ jobs:
                   }
               }
 
+              // ---------------------------------------------------------------- TIROIRS
+
+              private fun tabTiles(): View {
+                  val c = Store.cfg
+                  val b = ui.vbox()
+                  b.addView(ui.section("Tuiles tiroir"))
+                  b.addView(ui.hint("Appuie sur une info de la barre (par exemple l'heure) : une tuile s'ouvre juste en dessous. Elle se referme toute seule après la durée choisie, ou quand tu appuies dessus. Un glissement vers le bas depuis l'info ouvre toujours le panneau de notifications."))
+                  for (t in c.tiles.toList()) b.addView(tileCard(t))
+                  b.addView(ui.button("➕ Ajouter une tuile") { addTile() })
+                  return b
+              }
+
+              private fun tileCard(t: Tile): View {
+                  val card = LinearLayout(this)
+                  card.orientation = LinearLayout.VERTICAL
+                  card.background = ui.round(Pal.CARD, 14)
+                  card.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(12))
+                  val clp = LinearLayout.LayoutParams(ui.MATCH, ui.WRAP)
+                  clp.setMargins(0, ui.dp(10), 0, 0)
+                  card.layoutParams = clp
+
+                  card.addView(ui.tv(t.sourceKind.icon + "  " + t.name, 16f, Pal.TXT))
+                  card.addView(ui.toggle("Activée", { t.enabled }, { t.enabled = it }))
+                  card.addView(ui.edit("Nom", { t.name }, { t.name = it }))
+                  card.addView(ui.button("S'ouvre quand j'appuie sur : " + t.triggerKind.icon + " " + t.triggerKind.title) { pickTileTrigger(t) })
+                  card.addView(ui.button("Contenu : " + t.sourceKind.icon + " " + t.sourceKind.title) { pickTileSource(t) })
+                  val k = t.sourceKind
+                  if (k.opts.isNotEmpty()) {
+                      card.addView(ui.chips("Format", k.opts, { t.option.coerceIn(0, k.opts.size - 1) }, { t.option = it }))
+                  }
+                  if (k == Kind.CUSTOM) {
+                      card.addView(ui.edit("Texte affiché", { t.custom }, { t.custom = it }))
+                  }
+                  card.addView(ui.slider("Se ferme après (0 = reste ouverte)", 0, 60, { t.secs }, { t.secs = it }, " s"))
+                  card.addView(ui.slider("Largeur", 60, 320, { t.w }, { t.w = it }, " dp"))
+                  card.addView(ui.slider("Hauteur", 24, 140, { t.h }, { t.h = it }, " dp"))
+                  card.addView(ui.slider("Distance sous la barre", 0, 60, { t.gap }, { t.gap = it }, " dp"))
+                  card.addView(ui.slider("Décalage horizontal", -200, 200, { t.shiftX }, { t.shiftX = it }, " dp"))
+                  card.addView(ui.slider("Arrondi", 0, 70, { t.radius }, { t.radius = it }, " dp"))
+                  card.addView(ui.slider("Taille du texte", 10, 64, { t.textSize }, { t.textSize = it }, " sp"))
+                  card.addView(ui.toggle("Texte en gras", { t.bold }, { t.bold = it }))
+                  card.addView(ui.toggle("Texte de la couleur de l'info", { t.autoColor }, { t.autoColor = it }))
+                  card.addView(ui.colorRow("Couleur du fond", { t.bg }, { t.bg = it }, true))
+                  card.addView(ui.colorRow("Couleur du texte", { t.fg }, { t.fg = it }, false))
+                  card.addView(ui.slider("Épaisseur de la bordure", 0, 8, { t.borderW }, { t.borderW = it }, " dp"))
+                  card.addView(ui.colorRow("Couleur de la bordure", { t.borderColor }, { t.borderColor = it }, true))
+                  card.addView(ui.buttons(listOf("▶ Tester", "📄 Dupliquer", "🗑️ Supprimer")) { i ->
+                      when (i) {
+                          0 -> IslandAccessibilityService.instance?.testTile(t.id)
+                          1 -> {
+                              val cp = Tile(JSONObject(t.j.toString()))
+                              cp.j.put("id", Tile.newId())
+                              cp.j.put("name", t.name + " (copie)")
+                              Store.cfg.tiles.add(cp)
+                              Store.rev++
+                              commit()
+                              rebuild()
+                          }
+                          else -> {
+                              Store.cfg.tiles.remove(t)
+                              Store.rev++
+                              commit()
+                              rebuild()
+                          }
+                      }
+                  })
+                  return card
+              }
+
+              private fun pickTileTrigger(t: Tile) {
+                  val kinds = Store.cfg.mods.map { it.kind }.filter { it != Kind.SPACER }.distinct()
+                  val names = Array(kinds.size) { kinds[it].icon + "  " + kinds[it].title }
+                  AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                      .setTitle("Info qui ouvre la tuile")
+                      .setItems(names) { _, which ->
+                          t.trigger = kinds[which].name
+                          commit()
+                          rebuild()
+                      }
+                      .show()
+              }
+
+              private fun pickTileSource(t: Tile) {
+                  val kinds = Kind.values().filter { it != Kind.SPACER }
+                  val names = Array(kinds.size) { kinds[it].icon + "  " + kinds[it].title }
+                  AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                      .setTitle("Contenu de la tuile")
+                      .setItems(names) { _, which ->
+                          val nk = kinds[which]
+                          t.source = nk.name
+                          t.option = if (nk == Kind.TIME) 2 else 0
+                          commit()
+                          rebuild()
+                      }
+                      .show()
+              }
+
+              private fun addTile() {
+                  val c = Store.cfg
+                  val trig = c.mods.map { it.kind }.firstOrNull { k -> k != Kind.SPACER && c.tiles.none { it.triggerKind == k } } ?: Kind.TIME
+                  c.tiles.add(Tile.create("Nouvelle tuile", trig, trig, if (trig == Kind.TIME) 2 else 0, 10))
+                  Store.rev++
+                  commit()
+                  rebuild()
+              }
+
               // ---------------------------------------------------------------- MASQUE (pixels morts)
 
               private fun tabMask(): View {
@@ -6643,6 +7334,7 @@ jobs:
                       5 -> scroll(tabColors())
                       6 -> scroll(tabHistory())
                       7 -> scroll(tabMask())
+                      8 -> scroll(tabTiles())
                       else -> scroll(tabOptions())
                   }
                   content.addView(v, FrameLayout.LayoutParams(ui.MATCH, ui.MATCH))
@@ -7372,8 +8064,8 @@ jobs:
                   applicationId = "com.example.island"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 45
-                  versionName = "3.11.3"
+                  versionCode = 46
+                  versionName = "3.12.0"
               }
 
               compileOptions {
