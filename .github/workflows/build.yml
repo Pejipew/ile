@@ -1,5 +1,5 @@
 name: Build APK
-run-name: Build APK 3.13.0 (${{ github.sha }})
+run-name: Build APK 3.13.1 (${{ github.sha }})
 
 on:
   push:
@@ -3082,9 +3082,9 @@ jobs:
 
               private fun ringerSize(m: Mod, s: Float): Float = m.textSize * (Store.cfg.fontScale / 100f) * d * s * 0.85f
 
-              /** Wi‑Fi à arcs, Bluetooth et clé VPN : dessinés tant qu'aucun emoji n'est choisi pour l'état */
+              /** Wi‑Fi, Bluetooth, clé VPN, repère GPS : dessinés tant qu'aucun emoji n'est choisi pour l'état */
               private fun vecKind(m: Mod, v: ModuleValue): Boolean {
-                  if (m.kind != Kind.WIFI_STATE && m.kind != Kind.BLUETOOTH && m.kind != Kind.VPN) return false
+                  if (m.kind != Kind.WIFI_STATE && m.kind != Kind.BLUETOOTH && m.kind != Kind.VPN && m.kind != Kind.LOCATION) return false
                   return if (m.autoIcon) m.stateIcon(v.state).isEmpty() else m.icon == m.kind.icon
               }
 
@@ -3097,6 +3097,7 @@ jobs:
                       Kind.WIFI_STATE -> u * 1.1f
                       Kind.BLUETOOTH -> u * 0.7f
                       Kind.VPN -> u * 1.15f
+                      Kind.LOCATION -> u * 0.7f
                       else -> u
                   }
               }
@@ -3110,6 +3111,7 @@ jobs:
                           when (m.kind) {
                               Kind.WIFI_STATE -> drawWifi(canvas, v, x, cy, u)
                               Kind.BLUETOOTH -> drawBt(canvas, v, x, cy, u)
+                              Kind.LOCATION -> drawPin(canvas, v, x, cy, u)
                               else -> drawVpn(canvas, v, x, cy, u)
                           }
                       }
@@ -3122,13 +3124,30 @@ jobs:
                   lp.strokeJoin = Paint.Join.MITER
                   lp.maskFilter = null
                   lp.shader = null
+                  lp.xfermode = null
                   lp.alpha = 255
               }
 
-              /** Wi‑Fi : un point et trois arcs arrondis qui s'allument selon le niveau (0 à 4) ; éteint = gris, non connecté = tout atténué */
+              /** Fusion « effacer » : sert à découper un liseré transparent autour de la barre oblique */
+              private val clearXfer = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+
+              /** Barre oblique façon One UI : le dessin est d'abord découpé le long de la barre, puis la barre est tracée */
+              private fun cutSlash(canvas: Canvas, x0: Float, y0: Float, x1: Float, y1: Float, u: Float, color: Int) {
+                  lp.style = Paint.Style.STROKE
+                  lp.strokeCap = Paint.Cap.ROUND
+                  lp.xfermode = clearXfer
+                  lp.strokeWidth = u * 0.27f
+                  canvas.drawLine(x0, y0, x1, y1, lp)
+                  lp.xfermode = null
+                  lp.color = color
+                  lp.strokeWidth = u * 0.1f
+                  canvas.drawLine(x0, y0, x1, y1, lp)
+              }
+
+              /** Wi‑Fi : un point et trois arcs épais aux bouts ronds qui s'allument selon le niveau (0 à 4) ; éteint = atténué, non connecté = tout atténué */
               private fun drawWifi(canvas: Canvas, v: ModuleValue, x: Float, cy: Float, u: Float) {
                   val cx = x + u * 0.55f
-                  val by = cy + u * 0.3f
+                  val by = cy + u * 0.27f
                   val st = v.state
                   val lit = when {
                       st == "off" || st == "idle" -> 0
@@ -3138,42 +3157,40 @@ jobs:
                   }
                   val color = v.led
                   val dim = (color and 0x00FFFFFF) or ((if (st == "idle") 0x99 else 0x48) shl 24)
-                  lp.maskFilter = null
-                  lp.shader = null
+                  vecReset()
                   lp.strokeCap = Paint.Cap.ROUND
                   lp.style = Paint.Style.FILL
                   lp.color = if (lit >= 1) color else dim
-                  canvas.drawCircle(cx, by, u * 0.09f, lp)
+                  canvas.drawCircle(cx, by, u * 0.095f, lp)
                   lp.style = Paint.Style.STROKE
-                  lp.strokeWidth = u * 0.11f
+                  lp.strokeWidth = u * 0.12f
                   for (k in 1..3) {
-                      val r = u * (0.1f + 0.2f * k) + u * 0.1f
+                      val r = u * (0.22f + 0.2f * (k - 1)) + u * 0.0f
                       lp.color = if (lit >= k + 1) color else dim
                       rect.set(cx - r, by - r, cx + r, by + r)
-                      canvas.drawArc(rect, -138f, 96f, false, lp)
+                      canvas.drawArc(rect, -145f, 110f, false, lp)
                   }
                   vecReset()
               }
 
-              /** Bluetooth : rune classique, colorée quand il est activé */
+              /** Bluetooth : rune à traits épais et arrondis, colorée quand il est activé */
               private fun drawBt(canvas: Canvas, v: ModuleValue, x: Float, cy: Float, u: Float) {
                   val cx = x + u * 0.35f
                   val color = if (v.active) v.led else (v.led and 0x00FFFFFF) or (0x90 shl 24)
-                  lp.maskFilter = null
-                  lp.shader = null
+                  vecReset()
                   lp.style = Paint.Style.STROKE
-                  lp.strokeWidth = u * 0.11f
+                  lp.strokeWidth = u * 0.125f
                   lp.strokeCap = Paint.Cap.ROUND
                   lp.strokeJoin = Paint.Join.ROUND
                   lp.color = color
-                  val k = u * 0.92f
+                  val k = u * 0.9f
                   ledPath.reset()
-                  ledPath.moveTo(cx - 0.28f * k, cy - 0.22f * k)
-                  ledPath.lineTo(cx + 0.28f * k, cy + 0.2f * k)
+                  ledPath.moveTo(cx - 0.29f * k, cy - 0.22f * k)
+                  ledPath.lineTo(cx + 0.29f * k, cy + 0.2f * k)
                   ledPath.lineTo(cx, cy + 0.5f * k)
                   ledPath.lineTo(cx, cy - 0.5f * k)
-                  ledPath.lineTo(cx + 0.28f * k, cy - 0.2f * k)
-                  ledPath.lineTo(cx - 0.28f * k, cy + 0.22f * k)
+                  ledPath.lineTo(cx + 0.29f * k, cy - 0.2f * k)
+                  ledPath.lineTo(cx - 0.29f * k, cy + 0.22f * k)
                   canvas.drawPath(ledPath, lp)
                   vecReset()
               }
@@ -3181,10 +3198,9 @@ jobs:
               /** VPN : une clé (anneau, tige et deux dents) */
               private fun drawVpn(canvas: Canvas, v: ModuleValue, x: Float, cy: Float, u: Float) {
                   val color = if (v.active) v.led else (v.led and 0x00FFFFFF) or (0x90 shl 24)
-                  lp.maskFilter = null
-                  lp.shader = null
+                  vecReset()
                   lp.style = Paint.Style.STROKE
-                  lp.strokeWidth = u * 0.11f
+                  lp.strokeWidth = u * 0.12f
                   lp.strokeCap = Paint.Cap.ROUND
                   lp.strokeJoin = Paint.Join.ROUND
                   lp.color = color
@@ -3198,96 +3214,122 @@ jobs:
                   vecReset()
               }
 
-              /** Volume : haut-parleur dessiné, couleur du niveau (0 à 15) ; 0 = barré, puis 1, 2 ou 3 ondes selon le niveau */
-              private fun drawVolume(canvas: Canvas, v: ModuleValue, x: Float, cy: Float, u: Float) {
-                  val lvl = if (v.frac <= 0f) 0 else Math.round(v.frac * 15f).coerceIn(1, 15)
-                  val color = v.led
-                  val x0 = x + u * 0.05f
-                  lp.maskFilter = null
-                  lp.shader = null
-                  lp.strokeCap = Paint.Cap.ROUND
-                  lp.strokeJoin = Paint.Join.ROUND
-                  lp.color = if (lvl == 0) (color and 0x00FFFFFF) or (0xB3 shl 24) else color
-                  ledPath.reset()
-                  ledPath.moveTo(x0, cy - u * 0.17f)
-                  ledPath.lineTo(x0 + u * 0.18f, cy - u * 0.17f)
-                  ledPath.lineTo(x0 + u * 0.46f, cy - u * 0.4f)
-                  ledPath.lineTo(x0 + u * 0.46f, cy + u * 0.4f)
-                  ledPath.lineTo(x0 + u * 0.18f, cy + u * 0.17f)
-                  ledPath.lineTo(x0, cy + u * 0.17f)
-                  ledPath.close()
+              /** Repère GPS : goutte pleine aux coins arrondis, percée d'un trou rond ; éteint = atténué */
+              private fun drawPin(canvas: Canvas, v: ModuleValue, x: Float, cy: Float, u: Float) {
+                  val color = if (v.active) v.led else (v.led and 0x00FFFFFF) or (0x90 shl 24)
+                  val cx = x + u * 0.35f
+                  val rr = u * 0.31f
+                  val hy = cy - u * 0.14f
+                  val tipY = cy + u * 0.42f
+                  val th = Math.toDegrees(Math.acos((rr / (tipY - hy)).toDouble())).toFloat()
+                  val al = 90f - th
+                  vecReset()
+                  val sc = canvas.saveLayer(cx - u * 0.6f, cy - u * 0.7f, cx + u * 0.6f, cy + u * 0.7f, null)
+                  lp.color = color
                   lp.style = Paint.Style.FILL_AND_STROKE
                   lp.strokeWidth = u * 0.08f
-                  canvas.drawPath(ledPath, lp)
-                  if (lvl == 0) {
-                      lp.style = Paint.Style.STROKE
-                      lp.strokeWidth = u * 0.12f
-                      lp.color = color
-                      canvas.drawLine(x + u * 0.03f, cy - u * 0.46f, x + u * 0.97f, cy + u * 0.46f, lp)
-                  } else {
-                      val n = (lvl - 1) / 5 + 1
-                      lp.style = Paint.Style.STROKE
-                      lp.strokeWidth = u * 0.09f
-                      val wx = x0 + u * 0.40f
-                      for (k in 0 until n) {
-                          val r = u * (0.19f + 0.15f * k)
-                          rect.set(wx - r, cy - r, wx + r, cy + r)
-                          canvas.drawArc(rect, -40f, 80f, false, lp)
-                      }
-                  }
-                  lp.style = Paint.Style.FILL
-                  lp.strokeCap = Paint.Cap.BUTT
-                  lp.strokeJoin = Paint.Join.MITER
-                  lp.alpha = 255
-              }
-
-              private fun drawRinger(canvas: Canvas, st: String, x: Float, cy: Float, u: Float, color: Int) {
-                  val cx = x + u / 2f
-                  lp.maskFilter = null
-                  lp.shader = null
+                  lp.strokeJoin = Paint.Join.ROUND
                   lp.strokeCap = Paint.Cap.ROUND
-                  if (st == "vibrate") {
-                      // téléphone entouré d'ondes de chaque côté
-                      lp.style = Paint.Style.STROKE
-                      lp.strokeWidth = u * 0.1f
-                      lp.color = color
-                      rect.set(cx - u * 0.16f, cy - u * 0.4f, cx + u * 0.16f, cy + u * 0.4f)
-                      canvas.drawRoundRect(rect, u * 0.07f, u * 0.07f, lp)
-                      for (k in 1..2) {
-                          val r = u * (0.19f + 0.14f * k)
-                          rect.set(cx - r, cy - r, cx + r, cy + r)
-                          canvas.drawArc(rect, -35f, 70f, false, lp)
-                          canvas.drawArc(rect, 145f, 70f, false, lp)
-                      }
-                  } else {
-                      // clochette ; en silence elle est atténuée et barrée
-                      val silent = st == "silent"
-                      ledPath.reset()
-                      ledPath.moveTo(cx - u * 0.44f, cy + u * 0.27f)
-                      ledPath.cubicTo(cx - u * 0.27f, cy + u * 0.17f, cx - u * 0.34f, cy - u * 0.36f, cx, cy - u * 0.36f)
-                      ledPath.cubicTo(cx + u * 0.34f, cy - u * 0.36f, cx + u * 0.27f, cy + u * 0.17f, cx + u * 0.44f, cy + u * 0.27f)
-                      ledPath.close()
-                      lp.color = if (silent) (color and 0x00FFFFFF) or (0x99 shl 24) else color
-                      lp.style = Paint.Style.FILL_AND_STROKE
-                      lp.strokeWidth = u * 0.09f
-                      lp.strokeJoin = Paint.Join.ROUND
-                      canvas.drawPath(ledPath, lp)
-                      lp.style = Paint.Style.FILL
-                      canvas.drawCircle(cx, cy + u * 0.4f, u * 0.115f, lp)
-                      canvas.drawCircle(cx, cy - u * 0.42f, u * 0.06f, lp)
-                      if (silent) {
-                          lp.style = Paint.Style.STROKE
-                          lp.strokeWidth = u * 0.13f
-                          lp.color = color
-                          canvas.drawLine(cx - u * 0.45f, cy - u * 0.45f, cx + u * 0.45f, cy + u * 0.45f, lp)
-                      }
-                  }
+                  ledPath.reset()
+                  ledPath.moveTo(cx, tipY)
+                  ledPath.lineTo(cx + rr * Math.cos(Math.toRadians(al.toDouble())).toFloat(), hy + rr * Math.sin(Math.toRadians(al.toDouble())).toFloat())
+                  rect.set(cx - rr, hy - rr, cx + rr, hy + rr)
+                  ledPath.arcTo(rect, al, -(180f + 2f * al), false)
+                  ledPath.close()
+                  canvas.drawPath(ledPath, lp)
                   lp.style = Paint.Style.FILL
-                  lp.strokeCap = Paint.Cap.BUTT
-                  lp.strokeJoin = Paint.Join.MITER
-                  lp.alpha = 255
+                  lp.xfermode = clearXfer
+                  canvas.drawCircle(cx, hy, u * 0.125f, lp)
+                  lp.xfermode = null
+                  canvas.restoreToCount(sc)
+                  vecReset()
               }
 
+              /** Note de musique (volume) : tête pleine, hampe et crochet arrondi ; muet = note barrée */
+              private fun drawNote(canvas: Canvas, on: Boolean, color: Int, x: Float, cy: Float, u: Float) {
+                  val hr = u * 0.19f
+                  val hx = x + u * 0.27f
+                  val hy = cy + u * 0.26f
+                  val sx = hx + hr - u * 0.05f
+                  val top = cy - u * 0.4f
+                  vecReset()
+                  val sc = canvas.saveLayer(x - u * 0.1f, cy - u * 0.7f, x + u * 1.1f, cy + u * 0.7f, null)
+                  lp.color = color
+                  lp.style = Paint.Style.FILL
+                  canvas.drawCircle(hx, hy, hr, lp)
+                  lp.style = Paint.Style.STROKE
+                  lp.strokeWidth = u * 0.1f
+                  lp.strokeCap = Paint.Cap.ROUND
+                  lp.strokeJoin = Paint.Join.ROUND
+                  canvas.drawLine(sx, hy, sx, top, lp)
+                  ledPath.reset()
+                  ledPath.moveTo(sx, top)
+                  ledPath.cubicTo(sx + u * 0.2f, top - u * 0.02f, sx + u * 0.34f, top + u * 0.12f, sx + u * 0.3f, top + u * 0.4f)
+                  canvas.drawPath(ledPath, lp)
+                  if (!on) cutSlash(canvas, x + u * 0.05f, cy - u * 0.44f, x + u * 0.77f, cy + u * 0.44f, u, color)
+                  canvas.restoreToCount(sc)
+                  vecReset()
+              }
+
+              /** Haut-parleur arrondi (corps + cône), avec 0 à 2 ondes, des zigzags de vibreur et/ou une barre oblique découpée */
+              private fun drawSpeaker(canvas: Canvas, x: Float, cy: Float, u: Float, color: Int, waves: Int, vib: Boolean, slash: Boolean) {
+                  vecReset()
+                  val sc = canvas.saveLayer(x - u * 0.1f, cy - u * 0.7f, x + u * 1.2f, cy + u * 0.7f, null)
+                  val a = x + u * 0.09f
+                  lp.color = color
+                  lp.style = Paint.Style.FILL_AND_STROKE
+                  lp.strokeWidth = u * 0.1f
+                  lp.strokeJoin = Paint.Join.ROUND
+                  lp.strokeCap = Paint.Cap.ROUND
+                  ledPath.reset()
+                  ledPath.moveTo(a, cy - u * 0.17f)
+                  ledPath.lineTo(a + u * 0.17f, cy - u * 0.17f)
+                  ledPath.lineTo(a + u * 0.42f, cy - u * 0.37f)
+                  ledPath.lineTo(a + u * 0.42f, cy + u * 0.37f)
+                  ledPath.lineTo(a + u * 0.17f, cy + u * 0.17f)
+                  ledPath.lineTo(a, cy + u * 0.17f)
+                  ledPath.close()
+                  canvas.drawPath(ledPath, lp)
+                  lp.style = Paint.Style.STROKE
+                  val wx = x + u * 0.5f
+                  for (k in 0 until waves) {
+                      val r = u * (0.2f + 0.18f * k)
+                      rect.set(wx - r, cy - r, wx + r, cy + r)
+                      canvas.drawArc(rect, -40f, 80f, false, lp)
+                  }
+                  if (vib) {
+                      val xr = x + u * 0.87f
+                      val xl = x + u * 0.73f
+                      ledPath.reset()
+                      for (i in 0..5) {
+                          val px = if (i % 2 == 0) xr else xl
+                          val py = cy - u * 0.36f + u * 0.144f * i
+                          if (i == 0) ledPath.moveTo(px, py) else ledPath.lineTo(px, py)
+                      }
+                      canvas.drawPath(ledPath, lp)
+                  }
+                  if (slash) {
+                      val ex = if (vib) x + u * 0.56f else x + u * 0.9f
+                      cutSlash(canvas, x + u * 0.06f, cy - u * 0.42f, ex, cy + u * 0.44f, u, color)
+                  }
+                  canvas.restoreToCount(sc)
+                  vecReset()
+              }
+
+              /** Volume : note de musique dessinée, couleur du niveau (0 à 15) ; 0 = note barrée */
+              private fun drawVolume(canvas: Canvas, v: ModuleValue, x: Float, cy: Float, u: Float) {
+                  val lvl = if (v.frac <= 0f) 0 else Math.round(v.frac * 15f).coerceIn(1, 15)
+                  drawNote(canvas, lvl > 0, v.led, x, cy, u)
+              }
+
+              /** Sonnerie : haut-parleur à ondes ; vibreur : haut-parleur barré + zigzags ; silence : haut-parleur barré */
+              private fun drawRinger(canvas: Canvas, st: String, x: Float, cy: Float, u: Float, color: Int) {
+                  when (st) {
+                      "vibrate" -> drawSpeaker(canvas, x, cy, u, color, 0, true, true)
+                      "silent" -> drawSpeaker(canvas, x, cy, u, color, 0, false, true)
+                      else -> drawSpeaker(canvas, x, cy, u, color, 2, false, false)
+                  }
+              }
               private fun measure(m: Mod, s: Float): Float {
                   val v = vals[m.id] ?: return 0f
                   if (m.kind == Kind.SPACER) return spacerW(m) * d * s
@@ -8130,8 +8172,8 @@ jobs:
                   applicationId = "com.example.island"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 50
-                  versionName = "3.13.0"
+                  versionCode = 51
+                  versionName = "3.13.1"
               }
 
               compileOptions {
