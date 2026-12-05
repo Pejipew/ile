@@ -1,5 +1,5 @@
 name: Build APK
-run-name: Build APK 3.12.1 (${{ github.sha }})
+run-name: Build APK 3.12.2 (${{ github.sha }})
 
 on:
   push:
@@ -5985,6 +5985,9 @@ jobs:
               private val receiver = object : BroadcastReceiver() {
                   override fun onReceive(context: Context?, intent: Intent?) {
                       updateVisibility()
+                      // l'état de l'écran (veille AOD) peut être mis à jour juste après la diffusion : on revérifie
+                      handler.postDelayed({ updateVisibility() }, 300L)
+                      handler.postDelayed({ updateVisibility() }, 1000L)
                   }
               }
 
@@ -6275,14 +6278,15 @@ jobs:
                   val off = replace
 
                   // transition entre la barre et le masque : la forme se transforme, ou simple fondu
-                  val ms = c.maskFade.toLong()
+                  // entrée en AOD : instantanée, l'écran en veille ne dessine pas d'animation
+                  val ms = if (aod) 0L else c.maskFade.toLong()
                   if (off != lastOff || maskShow != lastMaskShow) {
                       val morph = c.maskMorph && ms > 0L
                       // effets de style sur les infos : seulement pour un vrai passage barre <-> masque, chacun avec sa durée
                       if (c.maskSnd && maskShow != lastMaskShow && !Store.maskEdit && !aod && !lastAod) MaskSound.play(maskShow, c.maskSndVol)
                       val real = off != lastOff && maskShow != lastMaskShow
-                      val fxOut = c.maskFx != 0 && real
-                      val fxIn = c.maskFxIn != 0 && real
+                      val fxOut = c.maskFx != 0 && real && !aod
+                      val fxIn = c.maskFxIn != 0 && real && !aod
                       val outMs = c.maskFxMs.toLong()
                       val inMs = c.maskFxInMs.toLong()
                       if (morph && maskShow && !lastMaskShow && !lastOff && off) {
@@ -6327,7 +6331,7 @@ jobs:
                           }
                           if (off) fadeTo(halo, false, ms, 0L) else relightHalo(0L, ms)
                           fadeTo(mask, maskShow, ms, 0L)
-                          if (maskShow && !lastMaskShow) mask.bounceIn(c.maskBounce, c.maskBounceAmp)
+                          if (maskShow && !lastMaskShow && !aod) mask.bounceIn(c.maskBounce, c.maskBounceAmp)
                       }
                       lastOff = off
                       lastMaskShow = maskShow
@@ -8068,8 +8072,8 @@ jobs:
                   applicationId = "com.example.island"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 47
-                  versionName = "3.12.1"
+                  versionCode = 48
+                  versionName = "3.12.2"
               }
 
               compileOptions {
