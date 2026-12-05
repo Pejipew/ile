@@ -65,8 +65,8 @@ jobs:
                   applicationId = "com.custombar"
                   minSdk = 30
                   targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0"
+                  versionCode = 2
+                  versionName = "2.0"
               }
 
               compileOptions {
@@ -84,6 +84,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.INTERNET" />
 
               <application
                   android:allowBackup="true"
@@ -111,6 +112,16 @@ jobs:
                           android:name="android.accessibilityservice"
                           android:resource="@xml/accessibility_config" />
                   </service>
+
+                  <service
+                      android:name=".NotifService"
+                      android:exported="true"
+                      android:label="@string/app_name"
+                      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+                      <intent-filter>
+                          <action android:name="android.service.notification.NotificationListenerService" />
+                      </intent-filter>
+                  </service>
               </application>
           </manifest>
           EOF_4
@@ -121,240 +132,145 @@ jobs:
               android:accessibilityEventTypes="typeWindowStateChanged"
               android:accessibilityFeedbackType="feedbackGeneric"
               android:description="@string/service_desc"
-              android:notificationTimeout="500" />
+              android:notificationTimeout="100" />
           EOF_5
           mkdir -p app/src/main/res/values
           cat > app/src/main/res/values/strings.xml <<'EOF_6'
           <resources>
               <string name="app_name">CustomBar</string>
-              <string name="service_desc">Affiche une barre de statut personnalisée par-dessus la barre système.</string>
+              <string name="service_desc">Affiche une barre de statut entièrement personnalisable par-dessus la barre système.</string>
           </resources>
           EOF_6
           mkdir -p app/src/main/java/com/custombar
-          cat > app/src/main/java/com/custombar/Prefs.kt <<'EOF_7'
+          cat > app/src/main/java/com/custombar/BatteryView.kt <<'EOF_7'
           package com.custombar
 
           import android.content.Context
-          import android.content.SharedPreferences
+          import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.RectF
+          import android.view.View
 
-          object Prefs {
-              const val BG = "bg"
-              const val FG = "fg"
-              const val ALPHA = "alpha"
-              const val SIZE = "size"
-              const val HEIGHT = "height"
-              const val PADDING = "padding"
-              const val BOLD = "bold"
-              const val CLOCK_FMT = "clock_fmt"
-              const val DATE_FMT = "date_fmt"
-              const val SHOW_DATE = "show_date"
-              const val CUSTOM = "custom"
-              const val SHOW_BAT = "show_bat"
-              const val SHOW_NET = "show_net"
+          class BatteryView(c: Context) : View(c) {
+              var level = 100
+              var charging = false
+              var style = "icone"
+              var colNormal = Color.WHITE
+              var colLow = Color.RED
+              var colChg = Color.GREEN
+              var lowLevel = 20
 
-              fun sp(c: Context): SharedPreferences =
-                  c.getSharedPreferences("custombar", Context.MODE_PRIVATE)
+              private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val rect = RectF()
 
-              fun str(c: Context, k: String, d: String) = sp(c).getString(k, d) ?: d
-              fun int(c: Context, k: String, d: Int) = sp(c).getInt(k, d)
-              fun bool(c: Context, k: String, d: Boolean) = sp(c).getBoolean(k, d)
+              override fun onDraw(cv: Canvas) {
+                  val col = if (charging) colChg else if (level <= lowLevel) colLow else colNormal
+                  val w = width.toFloat()
+                  val h = height.toFloat()
+                  val frac = level.coerceIn(0, 100) / 100f
+                  when (style) {
+                      "anneau" -> {
+                          val s = minOf(w, h)
+                          val sw = s * 0.16f
+                          val l = (w - s) / 2f + sw / 2f
+                          val t = (h - s) / 2f + sw / 2f
+                          rect.set(l, t, l + s - sw, t + s - sw)
+                          p.style = Paint.Style.STROKE
+                          p.strokeWidth = sw
+                          p.color = withAlpha(col, 70)
+                          cv.drawArc(rect, 0f, 360f, false, p)
+                          p.color = col
+                          cv.drawArc(rect, -90f, 360f * frac, false, p)
+                      }
+                      "barre" -> {
+                          p.style = Paint.Style.FILL
+                          p.color = withAlpha(col, 70)
+                          rect.set(0f, 0f, w, h)
+                          cv.drawRoundRect(rect, h / 2f, h / 2f, p)
+                          p.color = col
+                          rect.set(0f, 0f, maxOf(w * frac, h), h)
+                          cv.drawRoundRect(rect, h / 2f, h / 2f, p)
+                      }
+                      else -> {
+                          val nub = w * 0.08f
+                          val sw = maxOf(h * 0.1f, 1f)
+                          p.style = Paint.Style.STROKE
+                          p.strokeWidth = sw
+                          p.color = withAlpha(col, 160)
+                          rect.set(sw / 2f, sw / 2f, w - nub - sw / 2f, h - sw / 2f)
+                          cv.drawRoundRect(rect, h * 0.22f, h * 0.22f, p)
+                          p.style = Paint.Style.FILL
+                          p.color = col
+                          val inset = sw * 1.6f
+                          val fw = rect.width() - 2f * inset
+                          cv.drawRoundRect(
+                              RectF(rect.left + inset, rect.top + inset, rect.left + inset + fw * frac, rect.bottom - inset),
+                              h * 0.1f, h * 0.1f, p
+                          )
+                          cv.drawRoundRect(RectF(w - nub, h * 0.32f, w, h * 0.68f), nub / 2f, nub / 2f, p)
+                      }
+                  }
+              }
           }
           EOF_7
           mkdir -p app/src/main/java/com/custombar
-          cat > app/src/main/java/com/custombar/StatusBarService.kt <<'EOF_8'
+          cat > app/src/main/java/com/custombar/Cfg.kt <<'EOF_8'
           package com.custombar
 
-          import android.accessibilityservice.AccessibilityService
-          import android.content.BroadcastReceiver
           import android.content.Context
-          import android.content.Intent
-          import android.content.IntentFilter
           import android.content.SharedPreferences
-          import android.graphics.Color
-          import android.graphics.PixelFormat
-          import android.graphics.Typeface
-          import android.net.ConnectivityManager
-          import android.net.Network
-          import android.net.NetworkCapabilities
-          import android.os.BatteryManager
-          import android.os.Handler
-          import android.os.Looper
-          import android.util.TypedValue
-          import android.view.Gravity
-          import android.view.WindowManager
-          import android.view.accessibility.AccessibilityEvent
-          import android.widget.LinearLayout
-          import android.widget.TextView
-          import java.text.SimpleDateFormat
-          import java.util.Date
-          import java.util.Locale
+          import org.json.JSONArray
+          import org.json.JSONObject
 
-          class StatusBarService : AccessibilityService() {
+          object Cfg {
+              private const val KEY = "cfg"
 
-              private lateinit var wm: WindowManager
-              private lateinit var cm: ConnectivityManager
-              private val ui = Handler(Looper.getMainLooper())
+              fun sp(c: Context): SharedPreferences =
+                  c.getSharedPreferences("custombar2", Context.MODE_PRIVATE)
 
-              private var bar: LinearLayout? = null
-              private var clockTv: TextView? = null
-              private var dateTv: TextView? = null
-              private var customTv: TextView? = null
-              private var netTv: TextView? = null
-              private var batTv: TextView? = null
-
-              private var batteryText = ""
-              private var netText = ""
-
-              private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-                  ui.post { rebuild() }
+              fun load(c: Context): JSONObject {
+                  val s = sp(c).getString(KEY, null) ?: return defaults()
+                  return try { JSONObject(s) } catch (e: Exception) { defaults() }
               }
 
-              private val batteryReceiver = object : BroadcastReceiver() {
-                  override fun onReceive(context: Context, intent: Intent) {
-                      val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, 0)
-                      val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-                      val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-                      val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                              status == BatteryManager.BATTERY_STATUS_FULL
-                      val pct = level * 100 / scale
-                      batteryText = (if (charging) "⚡" else "") + "$pct%"
-                      ui.post { refreshTexts() }
-                  }
+              fun save(c: Context, o: JSONObject) {
+                  sp(c).edit().putString(KEY, o.toString()).apply()
               }
 
-              private val netCallback = object : ConnectivityManager.NetworkCallback() {
-                  override fun onCapabilitiesChanged(n: Network, caps: NetworkCapabilities) {
-                      netText = when {
-                          caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
-                          caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile"
-                          caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
-                          else -> "Réseau"
-                      }
-                      ui.post { refreshTexts() }
-                  }
-
-                  override fun onLost(n: Network) {
-                      netText = "Hors ligne"
-                      ui.post { refreshTexts() }
-                  }
+              fun bar(o: JSONObject): JSONObject {
+                  var b = o.optJSONObject("bar")
+                  if (b == null) { b = JSONObject(); o.put("bar", b) }
+                  return b
               }
 
-              private val ticker = object : Runnable {
-                  override fun run() {
-                      refreshTexts()
-                      val fmt = Prefs.str(this@StatusBarService, Prefs.CLOCK_FMT, "HH:mm")
-                      ui.postDelayed(this, if (fmt.contains('s')) 1000L else 10_000L)
-                  }
+              fun widgetList(o: JSONObject): MutableList<JSONObject> {
+                  val a: JSONArray = o.optJSONArray("widgets") ?: JSONArray()
+                  val l = ArrayList<JSONObject>()
+                  for (i in 0 until a.length()) a.optJSONObject(i)?.let { l.add(it) }
+                  return l
               }
 
-              override fun onServiceConnected() {
-                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
-                  cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
-
-                  registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                  cm.registerDefaultNetworkCallback(netCallback)
-                  Prefs.sp(this).registerOnSharedPreferenceChangeListener(prefListener)
-
-                  rebuild()
-                  ui.post(ticker)
+              fun setWidgets(o: JSONObject, l: List<JSONObject>) {
+                  val a = JSONArray()
+                  for (w in l) a.put(w)
+                  o.put("widgets", a)
               }
 
-              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-              private fun rebuild() {
-                  removeBar()
-
-                  val bg = parseColor(Prefs.str(this, Prefs.BG, "#000000"), Color.BLACK)
-                  val fg = parseColor(Prefs.str(this, Prefs.FG, "#FFFFFF"), Color.WHITE)
-                  val alpha = Prefs.int(this, Prefs.ALPHA, 255)
-                  val size = Prefs.int(this, Prefs.SIZE, 14).toFloat()
-                  val bold = Prefs.bool(this, Prefs.BOLD, true)
-                  val pad = dp(Prefs.int(this, Prefs.PADDING, 16))
-                  val height = dp(Prefs.int(this, Prefs.HEIGHT, 32))
-
-                  fun tv(): TextView = TextView(this).apply {
-                      setTextColor(fg)
-                      setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
-                      typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                      setPadding(dp(6), 0, dp(6), 0)
-                      gravity = Gravity.CENTER_VERTICAL
-                  }
-
-                  clockTv = tv(); dateTv = tv(); customTv = tv(); netTv = tv(); batTv = tv()
-
-                  val left = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL or Gravity.START
-                      addView(clockTv); addView(dateTv); addView(customTv)
-                  }
-                  val right = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL or Gravity.END
-                      addView(netTv); addView(batTv)
-                  }
-
-                  val root = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      setBackgroundColor((alpha shl 24) or (bg and 0xFFFFFF))
-                      setPadding(pad, 0, pad, 0)
-                      addView(left, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
-                      addView(right, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
-                  }
-
-                  val lp = WindowManager.LayoutParams(
-                      WindowManager.LayoutParams.MATCH_PARENT,
-                      height,
-                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                              WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                              WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                              WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                      PixelFormat.TRANSLUCENT
-                  ).apply {
-                      gravity = Gravity.TOP
-                      layoutInDisplayCutoutMode =
-                          WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                  }
-
-                  wm.addView(root, lp)
-                  bar = root
-                  refreshTexts()
-              }
-
-              private fun refreshTexts() {
-                  val now = Date()
-                  val loc = Locale.getDefault()
-                  try {
-                      clockTv?.text = SimpleDateFormat(Prefs.str(this, Prefs.CLOCK_FMT, "HH:mm"), loc).format(now)
-                      if (Prefs.bool(this, Prefs.SHOW_DATE, true)) {
-                          dateTv?.text = SimpleDateFormat(Prefs.str(this, Prefs.DATE_FMT, "EEE d MMM"), loc).format(now)
-                      } else dateTv?.text = ""
-                  } catch (e: IllegalArgumentException) {
-                      clockTv?.text = "format ?"
-                  }
-                  customTv?.text = Prefs.str(this, Prefs.CUSTOM, "")
-                  netTv?.text = if (Prefs.bool(this, Prefs.SHOW_NET, true)) netText else ""
-                  batTv?.text = if (Prefs.bool(this, Prefs.SHOW_BAT, true)) batteryText else ""
-              }
-
-              private fun parseColor(s: String, fallback: Int) =
-                  try { Color.parseColor(s) } catch (e: IllegalArgumentException) { fallback }
-
-              private fun removeBar() {
-                  bar?.let { try { wm.removeView(it) } catch (_: Exception) {} }
-                  bar = null
-              }
-
-              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-              override fun onInterrupt() {}
-
-              override fun onDestroy() {
-                  ui.removeCallbacksAndMessages(null)
-                  Prefs.sp(this).unregisterOnSharedPreferenceChangeListener(prefListener)
-                  try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
-                  try { cm.unregisterNetworkCallback(netCallback) } catch (_: Exception) {}
-                  removeBar()
-                  super.onDestroy()
+              fun defaults(): JSONObject {
+                  val o = JSONObject()
+                  o.put("bar", JSONObject())
+                  val l = ArrayList<JSONObject>()
+                  l.add(Specs.newWidget("template").put("size", 15))
+                  l.add(Specs.newWidget("template").put("text", "{t:EEE d MMM}").put("color", "#B0B0B0")
+                      .put("bold", false).put("size", 12))
+                  l.add(Specs.newWidget("notif_icons"))
+                  l.add(Specs.newWidget("template").put("text", "{net}").put("zone", "droite")
+                      .put("color", "#B0B0B0").put("bold", false).put("size", 11))
+                  l.add(Specs.newWidget("battery_icon"))
+                  l.add(Specs.newWidget("template").put("text", "{bat}%").put("zone", "droite").put("size", 12))
+                  setWidgets(o, l)
+                  return o
               }
           }
           EOF_8
@@ -363,121 +279,1197 @@ jobs:
           package com.custombar
 
           import android.app.Activity
+          import android.app.AlertDialog
+          import android.content.ClipData
+          import android.content.ClipboardManager
+          import android.content.Context
           import android.content.Intent
           import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
           import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.provider.OpenableColumns
           import android.provider.Settings
           import android.text.Editable
           import android.text.TextWatcher
+          import android.view.Gravity
+          import android.view.View
           import android.view.ViewGroup
+          import android.widget.AdapterView
+          import android.widget.ArrayAdapter
           import android.widget.Button
           import android.widget.EditText
           import android.widget.LinearLayout
           import android.widget.ScrollView
           import android.widget.SeekBar
+          import android.widget.Spinner
           import android.widget.Switch
           import android.widget.TextView
+          import android.widget.Toast
+          import org.json.JSONObject
+          import java.io.File
 
           class MainActivity : Activity() {
 
+              private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+              private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+
+              private var cfg = JSONObject()
+              private lateinit var scroll: ScrollView
               private lateinit var box: LinearLayout
+              private val ui = Handler(Looper.getMainLooper())
+              private val expanded = HashSet<Int>()
+              private val saveRun = Runnable { Cfg.save(this, cfg) }
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-
-                  box = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(dp(20), dp(40), dp(20), dp(40))
-                  }
-                  setContentView(ScrollView(this).apply { addView(box) })
-
-                  label("CustomBar", 24f)
-
-                  box.addView(Button(this).apply {
-                      text = "1. Activer le service (Paramètres > Accessibilité > Applications installées)"
-                      setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                  })
-
-                  label("Apparence", 18f)
-                  edit("Couleur de fond (#RRGGBB)", Prefs.BG, "#000000", color = true)
-                  edit("Couleur du texte (#RRGGBB)", Prefs.FG, "#FFFFFF", color = true)
-                  seek("Opacité du fond", Prefs.ALPHA, 0, 255, 255)
-                  seek("Taille du texte (sp)", Prefs.SIZE, 8, 30, 14)
-                  seek("Hauteur de la barre (dp)", Prefs.HEIGHT, 20, 70, 32)
-                  seek("Marge gauche/droite (dp)", Prefs.PADDING, 0, 60, 16)
-                  switch("Texte en gras", Prefs.BOLD, true)
-
-                  label("Contenu", 18f)
-                  edit("Format de l'heure (ex : HH:mm, HH:mm:ss, h:mm a)", Prefs.CLOCK_FMT, "HH:mm")
-                  switch("Afficher la date", Prefs.SHOW_DATE, true)
-                  edit("Format de la date (ex : EEE d MMM)", Prefs.DATE_FMT, "EEE d MMM")
-                  edit("Texte libre", Prefs.CUSTOM, "")
-                  switch("Afficher la batterie", Prefs.SHOW_BAT, true)
-                  switch("Afficher le réseau", Prefs.SHOW_NET, true)
+                  cfg = Cfg.load(this)
+                  render()
               }
 
-              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-
-              private fun label(t: String, size: Float) {
-                  box.addView(TextView(this).apply {
-                      text = t
-                      textSize = size
-                      setTextColor(Color.BLACK)
-                      setPadding(0, dp(18), 0, dp(6))
-                  })
+              override fun onPause() {
+                  ui.removeCallbacks(saveRun)
+                  Cfg.save(this, cfg)
+                  super.onPause()
               }
 
-              private fun edit(title: String, key: String, def: String, color: Boolean = false) {
-                  label(title, 14f)
-                  box.addView(EditText(this).apply {
-                      setText(Prefs.str(context, key, def))
-                      setSingleLine()
-                      addTextChangedListener(object : TextWatcher {
-                          override fun afterTextChanged(s: Editable?) {
-                              val v = s?.toString() ?: ""
-                              if (color) {
-                                  try { Color.parseColor(v) } catch (e: IllegalArgumentException) { return }
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              private fun changed() {
+                  ui.removeCallbacks(saveRun)
+                  ui.postDelayed(saveRun, 200)
+              }
+
+              private fun applyAll() {
+                  ui.removeCallbacks(saveRun)
+                  Cfg.save(this, cfg)
+                  render()
+              }
+
+              private fun render() {
+                  val y = if (::scroll.isInitialized) scroll.scrollY else 0
+                  scroll = ScrollView(this)
+                  box = LinearLayout(this)
+                  box.orientation = LinearLayout.VERTICAL
+                  box.setPadding(dp(16), dp(36), dp(16), dp(60))
+                  scroll.addView(box)
+                  setContentView(scroll)
+                  build()
+                  scroll.post { scroll.scrollTo(0, y) }
+              }
+
+              // ---------- petits helpers UI ----------
+
+              private fun label(t: String): TextView {
+                  val v = TextView(this)
+                  v.text = t
+                  v.textSize = 13f
+                  v.setTextColor(Color.parseColor("#444444"))
+                  v.setPadding(0, dp(8), 0, 0)
+                  return v
+              }
+
+              private fun section(t: String) {
+                  val v = TextView(this)
+                  v.text = t
+                  v.textSize = 19f
+                  v.typeface = Typeface.DEFAULT_BOLD
+                  v.setTextColor(Color.BLACK)
+                  v.setPadding(0, dp(24), 0, dp(4))
+                  box.addView(v)
+              }
+
+              private fun btn(t: String, f: () -> Unit): Button {
+                  val b = Button(this)
+                  b.text = t
+                  b.isAllCaps = false
+                  b.setOnClickListener { f() }
+                  return b
+              }
+
+              private fun small(t: String, f: () -> Unit): Button {
+                  val b = Button(this)
+                  b.text = t
+                  b.isAllCaps = false
+                  b.minWidth = 0
+                  b.minimumWidth = 0
+                  b.minHeight = 0
+                  b.minimumHeight = 0
+                  b.setPadding(dp(10), dp(6), dp(10), dp(6))
+                  b.setOnClickListener { f() }
+                  return b
+              }
+
+              private fun round(c: Int, r: Int = 6): GradientDrawable {
+                  val g = GradientDrawable()
+                  g.setColor(c)
+                  g.setCornerRadius(dp(r).toFloat())
+                  g.setStroke(dp(1), Color.GRAY)
+                  return g
+              }
+
+              private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_LONG).show()
+
+              private fun confirm(msg: String, ok: () -> Unit) {
+                  AlertDialog.Builder(this)
+                      .setMessage(msg)
+                      .setPositiveButton("Oui") { _, _ -> ok() }
+                      .setNegativeButton("Non", null)
+                      .show()
+              }
+
+              private fun importedFonts(): List<String> =
+                  File(filesDir, "fonts").list()?.sorted() ?: emptyList()
+
+              // ---------- champs génériques ----------
+
+              private fun field(parent: LinearLayout, o: JSONObject, s: Spec) {
+                  when (s.kind) {
+                      Specs.INT -> {
+                          val cur = if (o.has(s.key)) o.optInt(s.key) else s.def as Int
+                          val t = label(s.label + " : " + cur)
+                          parent.addView(t)
+                          val sb = SeekBar(this)
+                          sb.max = s.max - s.min
+                          sb.progress = (cur - s.min).coerceIn(0, s.max - s.min)
+                          sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                              override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
+                                  if (!fromUser) return
+                                  val v = p + s.min
+                                  o.put(s.key, v)
+                                  t.text = s.label + " : " + v
+                                  changed()
                               }
-                              Prefs.sp(context).edit().putString(key, v).apply()
+                              override fun onStartTrackingTouch(bar: SeekBar?) {}
+                              override fun onStopTrackingTouch(bar: SeekBar?) {}
+                          })
+                          parent.addView(sb)
+                      }
+                      Specs.BOOL -> {
+                          val sw = Switch(this)
+                          sw.text = s.label
+                          sw.isChecked = if (o.has(s.key)) o.optBoolean(s.key) else s.def as Boolean
+                          sw.setPadding(0, dp(10), 0, dp(6))
+                          sw.setOnCheckedChangeListener { _, v ->
+                              o.put(s.key, v)
+                              changed()
                           }
-                          override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                          override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                      })
-                  }, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                          parent.addView(sw)
+                      }
+                      Specs.COLOR, Specs.STR -> {
+                          parent.addView(label(s.label))
+                          val row = LinearLayout(this)
+                          row.orientation = LinearLayout.HORIZONTAL
+                          row.gravity = Gravity.CENTER_VERTICAL
+                          val e = EditText(this)
+                          e.setSingleLine()
+                          e.setText(if (o.has(s.key)) o.optString(s.key) else s.def as String)
+                          val sw = View(this)
+                          fun paint() {
+                              sw.background = round(parseCol(e.text.toString(), Color.TRANSPARENT))
+                          }
+                          if (s.kind == Specs.COLOR) {
+                              paint()
+                              val lp = LinearLayout.LayoutParams(dp(28), dp(28))
+                              lp.rightMargin = dp(8)
+                              row.addView(sw, lp)
+                          }
+                          e.addTextChangedListener(object : TextWatcher {
+                              override fun afterTextChanged(ed: Editable?) {
+                                  val v = ed?.toString() ?: ""
+                                  if (s.kind == Specs.COLOR) {
+                                      try { Color.parseColor(v.trim()) } catch (x: Exception) { return }
+                                      paint()
+                                  }
+                                  o.put(s.key, v)
+                                  changed()
+                              }
+                              override fun beforeTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+                              override fun onTextChanged(c: CharSequence?, a: Int, b: Int, d: Int) {}
+                          })
+                          row.addView(e, LinearLayout.LayoutParams(0, WRAP, 1f))
+                          parent.addView(row)
+                      }
+                      Specs.CHOICE -> {
+                          val list: List<String> = if (s.key == "font") Specs.fonts + importedFonts() else s.choices
+                          parent.addView(label(s.label))
+                          val cur = if (o.has(s.key)) o.optString(s.key) else s.def as String
+                          val sp = Spinner(this)
+                          sp.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, list)
+                          sp.setSelection(list.indexOf(cur).coerceAtLeast(0))
+                          sp.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                              override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                                  val c = list[pos]
+                                  val now = if (o.has(s.key)) o.optString(s.key) else s.def as String
+                                  if (c != now) {
+                                      o.put(s.key, c)
+                                      changed()
+                                  }
+                              }
+                              override fun onNothingSelected(p: AdapterView<*>?) {}
+                          }
+                          parent.addView(sp)
+                      }
+                  }
               }
 
-              private fun seek(title: String, key: String, min: Int, max: Int, def: Int) {
-                  val tv = TextView(this).apply { setTextColor(Color.BLACK); setPadding(0, dp(12), 0, 0) }
-                  val cur = Prefs.int(this, key, def)
-                  tv.text = "$title : $cur"
-                  box.addView(tv)
-                  box.addView(SeekBar(this).apply {
-                      this.max = max - min
-                      progress = cur - min
-                      setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                          override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                              if (!fromUser) return
-                              tv.text = "$title : ${p + min}"
-                              Prefs.sp(context).edit().putInt(key, p + min).apply()
-                          }
-                          override fun onStartTrackingTouch(s: SeekBar?) {}
-                          override fun onStopTrackingTouch(s: SeekBar?) {}
-                      })
+              // ---------- écran principal ----------
+
+              private fun build() {
+                  val t = TextView(this)
+                  t.text = "CustomBar"
+                  t.textSize = 28f
+                  t.typeface = Typeface.DEFAULT_BOLD
+                  t.setTextColor(Color.BLACK)
+                  box.addView(t)
+
+                  box.addView(btn("1. Activer la barre (Accessibilité)") {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                   })
-              }
+                  box.addView(btn("2. Autoriser l'accès aux notifications (icônes)") {
+                      startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                  })
 
-              private fun switch(title: String, key: String, def: Boolean) {
-                  box.addView(Switch(this).apply {
-                      text = title
-                      isChecked = Prefs.bool(context, key, def)
-                      setPadding(0, dp(10), 0, dp(10))
-                      setOnCheckedChangeListener { _, on ->
-                          Prefs.sp(context).edit().putBoolean(key, on).apply()
+                  section("Préréglages")
+                  for ((name, json) in Presets.all) {
+                      box.addView(btn(name) {
+                          confirm("Appliquer « " + name + " » ? La configuration actuelle sera remplacée.") {
+                              cfg = if (json.isEmpty()) Cfg.defaults() else JSONObject(json)
+                              expanded.clear()
+                              applyAll()
+                          }
+                      })
+                  }
+
+                  section("Barre")
+                  val bar = Cfg.bar(cfg)
+                  for (s in Specs.bar) field(box, bar, s)
+
+                  val ws = Cfg.widgetList(cfg)
+                  section("Widgets (" + ws.size + ")")
+                  ws.forEachIndexed { i, o -> widgetCard(i, o, ws) }
+                  box.addView(btn("＋ Ajouter un widget") { addDialog() })
+
+                  section("Jetons pour les modèles de texte")
+                  val help = TextView(this)
+                  help.typeface = Typeface.MONOSPACE
+                  help.textSize = 12f
+                  help.setTextColor(Color.BLACK)
+                  help.text = "{t:HH:mm}  heure (tout format Java : HH:mm:ss, h:mm a, EEE d MMM, dd/MM/yyyy…)\n" +
+                          "{bat}  batterie %      {chg}  ⚡ si en charge\n" +
+                          "{btemp}  température batterie °C\n" +
+                          "{net}  Wi-Fi / Mobile / Hors ligne\n" +
+                          "{down}  {up}  débit réseau\n" +
+                          "{ram}  RAM utilisée %   {ramfree}  RAM libre Mo\n" +
+                          "{storage}  stockage libre Go\n" +
+                          "{vol}  volume média %\n" +
+                          "{notif}  nombre de notifications\n" +
+                          "{temp}  {wx}  météo (coordonnées requises)\n" +
+                          "{uptime}  durée depuis le démarrage\n\n" +
+                          "Tu peux écrire n'importe quel texte autour : \"RAM {ram}% | {t:HH:mm}\"."
+                  box.addView(help)
+
+                  section("Polices")
+                  val fonts = importedFonts()
+                  box.addView(label("Importées : " + (if (fonts.isEmpty()) "aucune" else fonts.joinToString(", "))))
+                  box.addView(btn("Importer une police (.ttf / .otf)") {
+                      val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+                      i.addCategory(Intent.CATEGORY_OPENABLE)
+                      i.type = "*/*"
+                      startActivityForResult(i, 77)
+                  })
+
+                  section("JSON complet (export / import)")
+                  val ed = EditText(this)
+                  ed.setText(cfg.toString(2))
+                  ed.typeface = Typeface.MONOSPACE
+                  ed.textSize = 11f
+                  ed.minLines = 6
+                  ed.gravity = Gravity.TOP
+                  box.addView(ed)
+                  box.addView(btn("Appliquer le JSON ci-dessus") {
+                      try {
+                          cfg = JSONObject(ed.text.toString())
+                          expanded.clear()
+                          applyAll()
+                      } catch (e: Exception) {
+                          toast("JSON invalide : " + e.message)
+                      }
+                  })
+                  box.addView(btn("Copier la configuration actuelle") {
+                      val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                      cm.setPrimaryClip(ClipData.newPlainText("custombar", cfg.toString(2)))
+                      toast("Copié")
+                  })
+                  box.addView(btn("Actualiser l'affichage du JSON") { render() })
+                  box.addView(btn("Tout réinitialiser") {
+                      confirm("Remettre la configuration par défaut ?") {
+                          cfg = Cfg.defaults()
+                          expanded.clear()
+                          applyAll()
                       }
                   })
               }
+
+              private fun wTitle(o: JSONObject): String {
+                  val base = when (o.s("type")) {
+                      "template" -> "Texte : " + o.s("text").take(24)
+                      "battery_icon" -> "Batterie (" + o.s("bstyle") + ")"
+                      "notif_icons" -> "Icônes de notifications"
+                      else -> "Espace"
+                  }
+                  return base + "  ·  " + o.s("zone")
+              }
+
+              private fun widgetCard(i: Int, o: JSONObject, list: MutableList<JSONObject>) {
+                  val card = LinearLayout(this)
+                  card.orientation = LinearLayout.VERTICAL
+                  card.setPadding(dp(10), dp(8), dp(10), dp(10))
+                  card.background = round(Color.parseColor("#F2F2F2"), 10)
+
+                  val head = LinearLayout(this)
+                  head.orientation = LinearLayout.HORIZONTAL
+                  head.gravity = Gravity.CENTER_VERTICAL
+
+                  val on = Switch(this)
+                  on.isChecked = o.b("on")
+                  on.setOnCheckedChangeListener { _, v ->
+                      o.put("on", v)
+                      changed()
+                  }
+                  head.addView(on)
+
+                  val title = TextView(this)
+                  title.text = "  " + wTitle(o)
+                  title.textSize = 14f
+                  title.setTextColor(Color.BLACK)
+                  title.setOnClickListener {
+                      if (expanded.contains(i)) expanded.remove(i) else expanded.add(i)
+                      render()
+                  }
+                  head.addView(title, LinearLayout.LayoutParams(0, WRAP, 1f))
+
+                  head.addView(small("↑") { moveWidget(i, -1, list) })
+                  head.addView(small("↓") { moveWidget(i, 1, list) })
+                  head.addView(small("⧉") {
+                      list.add(i + 1, JSONObject(o.toString()))
+                      Cfg.setWidgets(cfg, list)
+                      expanded.clear()
+                      applyAll()
+                  })
+                  head.addView(small("✕") {
+                      confirm("Supprimer ce widget ?") {
+                          list.removeAt(i)
+                          Cfg.setWidgets(cfg, list)
+                          expanded.clear()
+                          applyAll()
+                      }
+                  })
+                  card.addView(head)
+
+                  if (expanded.contains(i)) {
+                      for (s in Specs.forType(o.s("type"))) field(card, o, s)
+                  }
+
+                  val lp = LinearLayout.LayoutParams(MATCH, WRAP)
+                  lp.topMargin = dp(8)
+                  box.addView(card, lp)
+              }
+
+              private fun moveWidget(i: Int, d: Int, list: MutableList<JSONObject>) {
+                  val j = i + d
+                  if (j < 0 || j >= list.size) return
+                  val tmp = list[i]
+                  list[i] = list[j]
+                  list[j] = tmp
+                  Cfg.setWidgets(cfg, list)
+                  expanded.clear()
+                  expanded.add(j)
+                  applyAll()
+              }
+
+              private fun addDialog() {
+                  val names = arrayOf("Texte / modèle", "Batterie (visuelle)", "Icônes de notifications", "Espace")
+                  val types = arrayOf("template", "battery_icon", "notif_icons", "spacer")
+                  AlertDialog.Builder(this)
+                      .setTitle("Ajouter un widget")
+                      .setItems(names) { _, which ->
+                          val list = Cfg.widgetList(cfg)
+                          list.add(Specs.newWidget(types[which]))
+                          Cfg.setWidgets(cfg, list)
+                          expanded.clear()
+                          expanded.add(list.size - 1)
+                          applyAll()
+                      }
+                      .show()
+              }
+
+              @Deprecated("Deprecated in Java")
+              override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+                  super.onActivityResult(requestCode, resultCode, data)
+                  if (requestCode != 77 || resultCode != RESULT_OK) return
+                  val uri = data?.data ?: return
+                  try {
+                      var name = "font.ttf"
+                      contentResolver.query(uri, null, null, null, null)?.use { c ->
+                          if (c.moveToFirst()) {
+                              val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                              if (idx >= 0) name = c.getString(idx)
+                          }
+                      }
+                      val dir = File(filesDir, "fonts")
+                      dir.mkdirs()
+                      contentResolver.openInputStream(uri)?.use { input ->
+                          File(dir, name).outputStream().use { out -> input.copyTo(out) }
+                      }
+                      Cfg.sp(this).edit().putLong("rev", System.currentTimeMillis()).apply()
+                      toast("Police importée : " + name)
+                      render()
+                  } catch (e: Exception) {
+                      toast("Échec de l'import : " + e.message)
+                  }
+              }
           }
           EOF_9
+          mkdir -p app/src/main/java/com/custombar
+          cat > app/src/main/java/com/custombar/NotifService.kt <<'EOF_10'
+          package com.custombar
+
+          import android.service.notification.NotificationListenerService
+          import android.service.notification.StatusBarNotification
+
+          object NotifStore {
+              @Volatile var items: List<StatusBarNotification> = emptyList()
+              @Volatile var onChange: (() -> Unit)? = null
+              fun count(): Int = items.count { !it.isOngoing }
+          }
+
+          class NotifService : NotificationListenerService() {
+              override fun onListenerConnected() { refresh() }
+
+              override fun onListenerDisconnected() {
+                  NotifStore.items = emptyList()
+                  NotifStore.onChange?.invoke()
+              }
+
+              override fun onNotificationPosted(sbn: StatusBarNotification?) { refresh() }
+              override fun onNotificationRemoved(sbn: StatusBarNotification?) { refresh() }
+
+              private fun refresh() {
+                  NotifStore.items = try {
+                      activeNotifications?.toList() ?: emptyList()
+                  } catch (e: Exception) {
+                      emptyList()
+                  }
+                  NotifStore.onChange?.invoke()
+              }
+          }
+          EOF_10
+          mkdir -p app/src/main/java/com/custombar
+          cat > app/src/main/java/com/custombar/Presets.kt <<'EOF_11'
+          package com.custombar
+
+          object Presets {
+              val all: LinkedHashMap<String, String> = linkedMapOf(
+                  "Noir minimal (défaut)" to "",
+
+                  "Néon" to """
+          {"bar":{"bgMode":"degrade","c1":"#12001F","c2":"#001F2B","dir":"→","borderW":1,"borderC":"#00F0FF"},
+          "widgets":[
+          {"type":"template","text":"{t:HH:mm}","zone":"gauche","color":"#00F0FF","size":15,"font":"mono","shadow":true,"shC":"#00F0FF"},
+          {"type":"template","text":"{t:EEE d}","zone":"gauche","color":"#FF2BD6","size":12,"bold":false,"font":"mono"},
+          {"type":"notif_icons","zone":"gauche","color":"#00F0FF","isz":14,"maxN":6},
+          {"type":"template","text":"{down}↓ {up}↑","zone":"droite","color":"#FF2BD6","size":10,"font":"mono","bold":false},
+          {"type":"battery_icon","zone":"droite","bstyle":"barre","color":"#00F0FF","cLow":"#FF2B2B","cChg":"#7CFF00","bw":26,"bh":8},
+          {"type":"template","text":"{bat}%","zone":"droite","color":"#00F0FF","size":12,"font":"mono"}
+          ]}""",
+
+                  "Pilule flottante" to """
+          {"bar":{"c1":"#161616","alpha":235,"radius":20,"h":34,"mTop":6,"mSide":56,"pSide":16,"gap":30,"borderW":1,"borderC":"#33FFFFFF"},
+          "widgets":[
+          {"type":"template","text":"{t:HH:mm}","zone":"gauche","size":14},
+          {"type":"template","text":"{wx} {temp}°","zone":"gauche","size":12,"bold":false,"color":"#C8C8C8"},
+          {"type":"notif_icons","zone":"droite","isz":13,"maxN":4},
+          {"type":"battery_icon","zone":"droite","bstyle":"anneau","bw":14,"bh":14,"cChg":"#4CD964"},
+          {"type":"template","text":"{bat}","zone":"droite","size":12}
+          ]}""",
+
+                  "Geek (infos système)" to """
+          {"bar":{"c1":"#000000","h":30,"pSide":10},
+          "widgets":[
+          {"type":"template","text":"{t:HH:mm:ss}","zone":"gauche","color":"#7CFF00","size":12,"font":"mono"},
+          {"type":"template","text":"RAM {ram}%  DISK {storage}G","zone":"gauche","size":10,"font":"mono","bold":false},
+          {"type":"template","text":"{down}↓ {up}↑","zone":"droite","color":"#00BFFF","size":10,"font":"mono","bold":false},
+          {"type":"template","text":"{btemp}° {bat}%{chg}","zone":"droite","color":"#FFB000","size":11,"font":"mono"}
+          ]}""",
+
+                  "Rétro ambre" to """
+          {"bar":{"c1":"#0A0600","borderW":1,"borderC":"#FFB000"},
+          "widgets":[
+          {"type":"template","text":"[{t:HH:mm}]","zone":"gauche","color":"#FFB000","size":14,"font":"mono","caps":true},
+          {"type":"template","text":"{t:EEE dd/MM}","zone":"gauche","color":"#CC8800","size":11,"font":"mono","bold":false,"caps":true},
+          {"type":"template","text":"{net}","zone":"droite","color":"#CC8800","size":11,"font":"mono","bold":false,"caps":true},
+          {"type":"template","text":"BAT {bat}%","zone":"droite","color":"#FFB000","size":12,"font":"mono"}
+          ]}"""
+              )
+          }
+          EOF_11
+          mkdir -p app/src/main/java/com/custombar
+          cat > app/src/main/java/com/custombar/Specs.kt <<'EOF_12'
+          package com.custombar
+
+          import android.graphics.Color
+          import org.json.JSONObject
+
+          class Spec(
+              val key: String,
+              val label: String,
+              val kind: Int,
+              val def: Any,
+              val min: Int = 0,
+              val max: Int = 0,
+              val choices: List<String> = emptyList()
+          )
+
+          fun parseCol(s: String, fb: Int): Int =
+              try { Color.parseColor(s.trim()) } catch (e: Exception) { fb }
+
+          fun withAlpha(c: Int, a: Int): Int =
+              Color.argb(Color.alpha(c) * a.coerceIn(0, 255) / 255, Color.red(c), Color.green(c), Color.blue(c))
+
+          fun JSONObject.s(k: String): String = optString(k, (Specs.def[k] as? String) ?: "")
+          fun JSONObject.i(k: String): Int = optInt(k, (Specs.def[k] as? Int) ?: 0)
+          fun JSONObject.b(k: String): Boolean = optBoolean(k, (Specs.def[k] as? Boolean) ?: false)
+
+          object Specs {
+              const val INT = 0
+              const val COLOR = 1
+              const val BOOL = 2
+              const val STR = 3
+              const val CHOICE = 4
+
+              val fonts = listOf("sans", "serif", "mono", "condensed", "casual", "cursive")
+
+              val bar = listOf(
+                  Spec("bgMode", "Fond", CHOICE, "uni", choices = listOf("uni", "degrade")),
+                  Spec("c1", "Couleur de fond 1", COLOR, "#000000"),
+                  Spec("c2", "Couleur de fond 2 (dégradé)", COLOR, "#1A1A2E"),
+                  Spec("dir", "Direction du dégradé", CHOICE, "→", choices = listOf("→", "↓", "←", "↑")),
+                  Spec("alpha", "Opacité du fond", INT, 255, 0, 255),
+                  Spec("radius", "Arrondi des coins (dp)", INT, 0, 0, 40),
+                  Spec("borderW", "Épaisseur du contour (dp)", INT, 0, 0, 6),
+                  Spec("borderC", "Couleur du contour", COLOR, "#FFFFFF"),
+                  Spec("h", "Hauteur de la barre (dp)", INT, 32, 18, 80),
+                  Spec("mTop", "Marge du haut (dp)", INT, 0, 0, 40),
+                  Spec("mSide", "Marge gauche/droite (dp)", INT, 0, 0, 120),
+                  Spec("pSide", "Marge intérieure (dp)", INT, 14, 0, 60),
+                  Spec("gap", "Zone centrale réservée / caméra (dp)", INT, 0, 0, 160),
+                  Spec("blur", "Flou derrière (expérimental)", INT, 0, 0, 100),
+                  Spec("hideLand", "Masquer en paysage", BOOL, true),
+                  Spec("hideFs", "Masquer en plein écran (expérimental)", BOOL, false),
+                  Spec("hidePk", "Masquer dans ces apps (packages séparés par des virgules)", STR, ""),
+                  Spec("lat", "Météo : latitude (ex : 43.30)", STR, ""),
+                  Spec("lon", "Météo : longitude (ex : 5.37)", STR, "")
+              )
+
+              private val wOn = Spec("on", "Activé", BOOL, true)
+              private val wZone = Spec("zone", "Zone", CHOICE, "gauche", choices = listOf("gauche", "centre", "droite"))
+              private val wColor = Spec("color", "Couleur (#RRGGBB ou #AARRGGBB)", COLOR, "#FFFFFF")
+              private val wSize = Spec("size", "Taille du texte (sp)", INT, 14, 6, 40)
+              private val wBold = Spec("bold", "Gras", BOOL, true)
+              private val wItalic = Spec("italic", "Italique", BOOL, false)
+              private val wFont = Spec("font", "Police", CHOICE, "sans", choices = fonts)
+              private val wLs = Spec("ls", "Espacement des lettres", INT, 0, 0, 40)
+              private val wCaps = Spec("caps", "MAJUSCULES", BOOL, false)
+              private val wShadow = Spec("shadow", "Ombre / lueur", BOOL, false)
+              private val wShC = Spec("shC", "Couleur de l'ombre", COLOR, "#000000")
+              private val wBg = Spec("bg", "Fond du widget (ex : #33FFFFFF)", COLOR, "#00000000")
+              private val wBgR = Spec("bgR", "Arrondi du fond (dp)", INT, 8, 0, 30)
+              private val wPadH = Spec("padH", "Marge interne horizontale (dp)", INT, 0, 0, 24)
+              private val wPadV = Spec("padV", "Marge interne verticale (dp)", INT, 0, 0, 12)
+              private val wMarH = Spec("marH", "Marge externe (dp)", INT, 3, 0, 30)
+              private val wText = Spec("text", "Modèle de texte (jetons en bas de page)", STR, "{t:HH:mm}")
+              private val bStyle = Spec("bstyle", "Style de batterie", CHOICE, "icone", choices = listOf("icone", "barre", "anneau"))
+              private val bW = Spec("bw", "Largeur (dp)", INT, 22, 6, 80)
+              private val bH = Spec("bh", "Hauteur (dp)", INT, 11, 6, 40)
+              private val cLow = Spec("cLow", "Couleur batterie faible", COLOR, "#FF4444")
+              private val cChg = Spec("cChg", "Couleur en charge", COLOR, "#44DD66")
+              private val low = Spec("low", "Seuil batterie faible (%)", INT, 20, 5, 50)
+              private val maxN = Spec("maxN", "Nombre max d'icônes", INT, 5, 1, 12)
+              private val isz = Spec("isz", "Taille des icônes (dp)", INT, 16, 8, 32)
+              private val tint = Spec("tint", "Teinter les icônes avec la couleur", BOOL, true)
+              private val noOngoing = Spec("noOngoing", "Ignorer les notifications permanentes", BOOL, true)
+              private val gapI = Spec("gapI", "Espace entre icônes (dp)", INT, 2, 0, 12)
+              private val sw = Spec("sw", "Largeur de l'espace (dp)", INT, 10, 1, 200)
+
+              private val every: List<Spec> = bar + listOf(
+                  wOn, wZone, wColor, wSize, wBold, wItalic, wFont, wLs, wCaps, wShadow, wShC, wBg, wBgR,
+                  wPadH, wPadV, wMarH, wText, bStyle, bW, bH, cLow, cChg, low, maxN, isz, tint, noOngoing, gapI, sw
+              )
+
+              val def: Map<String, Any> = every.associate { it.key to it.def }
+
+              fun forType(t: String): List<Spec> = when (t) {
+                  "template" -> listOf(wText, wZone, wColor, wSize, wBold, wItalic, wFont, wLs, wCaps,
+                      wShadow, wShC, wBg, wBgR, wPadH, wPadV, wMarH)
+                  "battery_icon" -> listOf(wZone, bStyle, wColor, cLow, cChg, low, bW, bH, wBg, wBgR, wMarH)
+                  "notif_icons" -> listOf(wZone, maxN, isz, tint, wColor, noOngoing, gapI, wBg, wBgR, wPadH, wPadV, wMarH)
+                  else -> listOf(wZone, sw, wMarH)
+              }
+
+              fun newWidget(type: String): JSONObject {
+                  val o = JSONObject()
+                  o.put("type", type)
+                  o.put("on", true)
+                  for (s in forType(type)) o.put(s.key, s.def)
+                  if (type == "battery_icon") o.put("zone", "droite")
+                  return o
+              }
+          }
+          EOF_12
+          mkdir -p app/src/main/java/com/custombar
+          cat > app/src/main/java/com/custombar/StatusBarService.kt <<'EOF_13'
+          package com.custombar
+
+          import android.accessibilityservice.AccessibilityService
+          import android.content.SharedPreferences
+          import android.content.res.Configuration
+          import android.graphics.Color
+          import android.graphics.PixelFormat
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Build
+          import android.os.Handler
+          import android.os.Looper
+          import android.util.TypedValue
+          import android.view.Gravity
+          import android.view.View
+          import android.view.ViewGroup
+          import android.view.WindowInsets
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import android.widget.FrameLayout
+          import android.widget.ImageView
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import org.json.JSONObject
+          import java.io.File
+
+          class StatusBarService : AccessibilityService() {
+
+              private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+              private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+
+              private lateinit var wm: WindowManager
+              private lateinit var tel: Telemetry
+              private val ui = Handler(Looper.getMainLooper())
+
+              private var root: FrameLayout? = null
+              private var cfg = JSONObject()
+              private val dyn = ArrayList<Pair<TextView, String>>()
+              private val batViews = ArrayList<BatteryView>()
+              private val notifBoxes = ArrayList<Pair<LinearLayout, JSONObject>>()
+              private var curPkg = ""
+              private var fsHidden = false
+              private var fast = false
+
+              private val rebuildRun = Runnable { rebuild() }
+
+              private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+                  ui.removeCallbacks(rebuildRun)
+                  ui.postDelayed(rebuildRun, 150)
+              }
+
+              private val ticker = object : Runnable {
+                  override fun run() {
+                      refresh()
+                      val d = if (fast) 1000L
+                      else (60_000L - System.currentTimeMillis() % 60_000L + 30L).coerceAtMost(10_000L)
+                      ui.postDelayed(this, d)
+                  }
+              }
+
+              private val weatherRun = object : Runnable {
+                  override fun run() {
+                      val b = Cfg.bar(cfg)
+                      tel.fetchWeather(b.s("lat"), b.s("lon"))
+                      ui.postDelayed(this, 30L * 60L * 1000L)
+                  }
+              }
+
+              override fun onServiceConnected() {
+                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  tel = Telemetry(this)
+                  tel.start { ui.post { refresh() } }
+                  NotifStore.onChange = { ui.post { refreshNotifs(); refresh() } }
+                  Cfg.sp(this).registerOnSharedPreferenceChangeListener(prefListener)
+                  rebuild()
+                  ui.post(ticker)
+              }
+
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              private fun rebuild() {
+                  removeBar()
+                  cfg = Cfg.load(this)
+                  val b = Cfg.bar(cfg)
+                  dyn.clear()
+                  batViews.clear()
+                  notifBoxes.clear()
+
+                  val left = zoneBox(Gravity.START or Gravity.CENTER_VERTICAL)
+                  val center = zoneBox(Gravity.CENTER)
+                  val right = zoneBox(Gravity.END or Gravity.CENTER_VERTICAL)
+                  center.minimumWidth = dp(b.i("gap"))
+
+                  for (o in Cfg.widgetList(cfg)) {
+                      if (!o.b("on")) continue
+                      val v = makeWidget(o) ?: continue
+                      val lp = (v.layoutParams as? LinearLayout.LayoutParams) ?: LinearLayout.LayoutParams(WRAP, WRAP)
+                      lp.setMargins(dp(o.i("marH")), 0, dp(o.i("marH")), 0)
+                      lp.gravity = Gravity.CENTER_VERTICAL
+                      val target = when (o.s("zone")) {
+                          "centre" -> center
+                          "droite" -> right
+                          else -> left
+                      }
+                      target.addView(v, lp)
+                  }
+
+                  val row = LinearLayout(this)
+                  row.orientation = LinearLayout.HORIZONTAL
+                  row.gravity = Gravity.CENTER_VERTICAL
+                  row.setPadding(dp(b.i("pSide")), 0, dp(b.i("pSide")), 0)
+                  row.background = barBg(b)
+                  if (b.i("radius") > 0) row.clipToOutline = true
+                  row.addView(left, LinearLayout.LayoutParams(0, MATCH, 1f))
+                  row.addView(center, LinearLayout.LayoutParams(WRAP, MATCH))
+                  row.addView(right, LinearLayout.LayoutParams(0, MATCH, 1f))
+
+                  val r = FrameLayout(this)
+                  val rlp = FrameLayout.LayoutParams(MATCH, dp(b.i("h")))
+                  rlp.topMargin = dp(b.i("mTop"))
+                  rlp.leftMargin = dp(b.i("mSide"))
+                  rlp.rightMargin = dp(b.i("mSide"))
+                  r.addView(row, rlp)
+                  r.setOnApplyWindowInsetsListener { _, ins ->
+                      fsHidden = !ins.isVisible(WindowInsets.Type.statusBars())
+                      applyVisibility()
+                      ins
+                  }
+
+                  val lp = WindowManager.LayoutParams(
+                      MATCH,
+                      dp(b.i("h") + b.i("mTop")),
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                              WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                              WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                              WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                      PixelFormat.TRANSLUCENT
+                  )
+                  lp.gravity = Gravity.TOP
+                  lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                  if (b.i("blur") > 0 && Build.VERSION.SDK_INT >= 31) {
+                      lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                      lp.blurBehindRadius = dp(b.i("blur"))
+                  }
+                  try { wm.addView(r, lp) } catch (e: Exception) { return }
+                  root = r
+
+                  val rx = Regex("""\{t:[^}]*s[^}]*\}""")
+                  fast = dyn.any { it.second.contains("{down}") || it.second.contains("{up}") || rx.containsMatchIn(it.second) }
+
+                  applyVisibility()
+                  refreshNotifs()
+                  refresh()
+
+                  ui.removeCallbacks(weatherRun)
+                  ui.post(weatherRun)
+              }
+
+              private fun zoneBox(g: Int): LinearLayout {
+                  val l = LinearLayout(this)
+                  l.orientation = LinearLayout.HORIZONTAL
+                  l.gravity = g
+                  return l
+              }
+
+              private fun barBg(b: JSONObject): GradientDrawable {
+                  val al = b.i("alpha")
+                  val c1 = withAlpha(parseCol(b.s("c1"), Color.BLACK), al)
+                  val c2 = withAlpha(parseCol(b.s("c2"), Color.BLACK), al)
+                  val g = GradientDrawable()
+                  if (b.s("bgMode") == "degrade") {
+                      g.setOrientation(
+                          when (b.s("dir")) {
+                              "↓" -> GradientDrawable.Orientation.TOP_BOTTOM
+                              "←" -> GradientDrawable.Orientation.RIGHT_LEFT
+                              "↑" -> GradientDrawable.Orientation.BOTTOM_TOP
+                              else -> GradientDrawable.Orientation.LEFT_RIGHT
+                          }
+                      )
+                      g.setColors(intArrayOf(c1, c2))
+                  } else {
+                      g.setColor(c1)
+                  }
+                  g.setCornerRadius(dp(b.i("radius")).toFloat())
+                  if (b.i("borderW") > 0) g.setStroke(dp(b.i("borderW")), parseCol(b.s("borderC"), Color.WHITE))
+                  return g
+              }
+
+              private fun boxBg(v: View, o: JSONObject) {
+                  val c = parseCol(o.s("bg"), 0)
+                  if (Color.alpha(c) > 0) {
+                      val g = GradientDrawable()
+                      g.setColor(c)
+                      g.setCornerRadius(dp(o.i("bgR")).toFloat())
+                      v.background = g
+                  }
+              }
+
+              private fun typeface(name: String, bold: Boolean, italic: Boolean): Typeface {
+                  val style = (if (bold) Typeface.BOLD else 0) or (if (italic) Typeface.ITALIC else 0)
+                  val base: Typeface = when (name) {
+                      "sans" -> Typeface.DEFAULT
+                      "serif" -> Typeface.SERIF
+                      "mono" -> Typeface.MONOSPACE
+                      "condensed" -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+                      "casual" -> Typeface.create("casual", Typeface.NORMAL)
+                      "cursive" -> Typeface.create("cursive", Typeface.NORMAL)
+                      else -> {
+                          val f = File(File(filesDir, "fonts"), name)
+                          if (f.exists()) {
+                              try { Typeface.createFromFile(f) } catch (e: Exception) { Typeface.DEFAULT }
+                          } else Typeface.DEFAULT
+                      }
+                  }
+                  return Typeface.create(base, style)
+              }
+
+              private fun makeWidget(o: JSONObject): View? = when (o.s("type")) {
+                  "template" -> textWidget(o)
+                  "battery_icon" -> batteryWidget(o)
+                  "notif_icons" -> notifWidget(o)
+                  "spacer" -> {
+                      val v = View(this)
+                      v.layoutParams = LinearLayout.LayoutParams(dp(o.i("sw")), 1)
+                      v
+                  }
+                  else -> null
+              }
+
+              private fun textWidget(o: JSONObject): View {
+                  val tv = TextView(this)
+                  tv.setTextColor(parseCol(o.s("color"), Color.WHITE))
+                  tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, o.i("size").toFloat())
+                  tv.typeface = typeface(o.s("font"), o.b("bold"), o.b("italic"))
+                  tv.letterSpacing = o.i("ls") / 100f
+                  tv.isAllCaps = o.b("caps")
+                  tv.includeFontPadding = false
+                  tv.gravity = Gravity.CENTER_VERTICAL
+                  tv.maxLines = 1
+                  if (o.b("shadow")) tv.setShadowLayer(4f, 0f, 0f, parseCol(o.s("shC"), Color.BLACK))
+                  boxBg(tv, o)
+                  tv.setPadding(dp(o.i("padH")), dp(o.i("padV")), dp(o.i("padH")), dp(o.i("padV")))
+                  dyn.add(Pair(tv, o.s("text")))
+                  return tv
+              }
+
+              private fun batteryWidget(o: JSONObject): View {
+                  val v = BatteryView(this)
+                  v.style = o.s("bstyle")
+                  v.colNormal = parseCol(o.s("color"), Color.WHITE)
+                  v.colLow = parseCol(o.s("cLow"), Color.RED)
+                  v.colChg = parseCol(o.s("cChg"), Color.GREEN)
+                  v.lowLevel = o.i("low")
+                  v.layoutParams = LinearLayout.LayoutParams(dp(o.i("bw")), dp(o.i("bh")))
+                  boxBg(v, o)
+                  batViews.add(v)
+                  return v
+              }
+
+              private fun notifWidget(o: JSONObject): View {
+                  val box = LinearLayout(this)
+                  box.orientation = LinearLayout.HORIZONTAL
+                  box.gravity = Gravity.CENTER_VERTICAL
+                  box.setPadding(dp(o.i("padH")), dp(o.i("padV")), dp(o.i("padH")), dp(o.i("padV")))
+                  boxBg(box, o)
+                  notifBoxes.add(Pair(box, o))
+                  return box
+              }
+
+              private fun refreshNotifs() {
+                  for ((box, o) in notifBoxes) {
+                      box.removeAllViews()
+                      val tint = o.b("tint")
+                      val col = parseCol(o.s("color"), Color.WHITE)
+                      val items = NotifStore.items
+                          .filter { !(o.b("noOngoing") && it.isOngoing) }
+                          .distinctBy { it.packageName }
+                          .take(o.i("maxN"))
+                      for (n in items) {
+                          val d = (try {
+                              n.notification.smallIcon?.loadDrawable(this)?.mutate()
+                          } catch (e: Exception) {
+                              null
+                          }) ?: continue
+                          val iv = ImageView(this)
+                          iv.setImageDrawable(d)
+                          if (tint) iv.setColorFilter(col)
+                          val lp = LinearLayout.LayoutParams(dp(o.i("isz")), dp(o.i("isz")))
+                          lp.rightMargin = dp(o.i("gapI"))
+                          box.addView(iv, lp)
+                      }
+                  }
+              }
+
+              private fun refresh() {
+                  if (!::tel.isInitialized) return
+                  tel.sample()
+                  for ((tv, tpl) in dyn) {
+                      val t = tel.render(tpl)
+                      if (tv.text.toString() != t) tv.text = t
+                  }
+                  for (bv in batViews) {
+                      bv.level = tel.bat
+                      bv.charging = tel.charging
+                      bv.invalidate()
+                  }
+              }
+
+              private fun applyVisibility() {
+                  val b = Cfg.bar(cfg)
+                  val land = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                  val pk = b.s("hidePk").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                  val hide = (land && b.b("hideLand")) || (curPkg in pk) || (b.b("hideFs") && fsHidden)
+                  root?.visibility = if (hide) View.INVISIBLE else View.VISIBLE
+              }
+
+              private fun removeBar() {
+                  root?.let { try { wm.removeView(it) } catch (e: Exception) {} }
+                  root = null
+              }
+
+              override fun onConfigurationChanged(newConfig: Configuration) {
+                  super.onConfigurationChanged(newConfig)
+                  ui.post { rebuild() }
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+                  val e = event ?: return
+                  if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+                  val p = e.packageName?.toString() ?: return
+                  if (p == "com.android.systemui" || p.contains("inputmethod")) return
+                  if (p != curPkg) {
+                      curPkg = p
+                      applyVisibility()
+                  }
+              }
+
+              override fun onInterrupt() {}
+
+              override fun onDestroy() {
+                  ui.removeCallbacksAndMessages(null)
+                  Cfg.sp(this).unregisterOnSharedPreferenceChangeListener(prefListener)
+                  NotifStore.onChange = null
+                  if (::tel.isInitialized) tel.stop()
+                  removeBar()
+                  super.onDestroy()
+              }
+          }
+          EOF_13
+          mkdir -p app/src/main/java/com/custombar
+          cat > app/src/main/java/com/custombar/Telemetry.kt <<'EOF_14'
+          package com.custombar
+
+          import android.app.ActivityManager
+          import android.content.BroadcastReceiver
+          import android.content.Context
+          import android.content.Intent
+          import android.content.IntentFilter
+          import android.media.AudioManager
+          import android.net.ConnectivityManager
+          import android.net.Network
+          import android.net.NetworkCapabilities
+          import android.net.TrafficStats
+          import android.os.BatteryManager
+          import android.os.Environment
+          import android.os.StatFs
+          import android.os.SystemClock
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          class Telemetry(private val ctx: Context) {
+              var bat = 0
+              var charging = false
+              var btemp = "0"
+              var net = "—"
+              var down = "0B"
+              var up = "0B"
+              var ram = "0"
+              var ramFree = "0"
+              var storage = "0"
+              var vol = "0"
+              var temp = "--"
+              var wx = ""
+
+              private var onChange: (() -> Unit)? = null
+              private val cm = ctx.getSystemService(ConnectivityManager::class.java)
+              private val am = ctx.getSystemService(ActivityManager::class.java)
+              private val audio = ctx.getSystemService(AudioManager::class.java)
+
+              private var lastRx = TrafficStats.getTotalRxBytes()
+              private var lastTx = TrafficStats.getTotalTxBytes()
+              private var lastT = SystemClock.elapsedRealtime()
+
+              private val tRegex = Regex("""\{t:([^}]*)\}""")
+
+              private val batRx = object : BroadcastReceiver() {
+                  override fun onReceive(context: Context, intent: Intent) {
+                      handleBattery(intent)
+                      onChange?.invoke()
+                  }
+              }
+
+              private val netCb = object : ConnectivityManager.NetworkCallback() {
+                  override fun onCapabilitiesChanged(n: Network, caps: NetworkCapabilities) {
+                      net = when {
+                          caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                          caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile"
+                          caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                          else -> "Réseau"
+                      }
+                      onChange?.invoke()
+                  }
+
+                  override fun onLost(n: Network) {
+                      net = "Hors ligne"
+                      onChange?.invoke()
+                  }
+              }
+
+              private fun handleBattery(i: Intent) {
+                  val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0)
+                  val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+                  val status = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                  charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                          status == BatteryManager.BATTERY_STATUS_FULL
+                  bat = if (scale > 0) level * 100 / scale else 0
+                  val t = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
+                  btemp = String.format(Locale.US, "%.1f", t / 10.0)
+              }
+
+              fun start(cb: () -> Unit) {
+                  onChange = cb
+                  val sticky = ctx.registerReceiver(batRx, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                  if (sticky != null) handleBattery(sticky)
+                  try { cm.registerDefaultNetworkCallback(netCb) } catch (e: Exception) {}
+              }
+
+              fun stop() {
+                  onChange = null
+                  try { ctx.unregisterReceiver(batRx) } catch (e: Exception) {}
+                  try { cm.unregisterNetworkCallback(netCb) } catch (e: Exception) {}
+              }
+
+              private fun fmtSpeed(b: Long): String = when {
+                  b < 1024L -> "${b}B"
+                  b < 1048576L -> "${b / 1024L}K"
+                  else -> String.format(Locale.US, "%.1fM", b / 1048576.0)
+              }
+
+              fun sample() {
+                  val now = SystemClock.elapsedRealtime()
+                  val dt = now - lastT
+                  if (dt >= 800) {
+                      val rx = TrafficStats.getTotalRxBytes()
+                      val tx = TrafficStats.getTotalTxBytes()
+                      if (rx >= 0 && tx >= 0 && lastRx >= 0 && lastTx >= 0) {
+                          down = fmtSpeed(maxOf(0L, (rx - lastRx) * 1000L / dt))
+                          up = fmtSpeed(maxOf(0L, (tx - lastTx) * 1000L / dt))
+                      }
+                      lastRx = rx
+                      lastTx = tx
+                      lastT = now
+                  }
+                  try {
+                      val mi = ActivityManager.MemoryInfo()
+                      am.getMemoryInfo(mi)
+                      ram = (100L - mi.availMem * 100L / maxOf(mi.totalMem, 1L)).toString()
+                      ramFree = (mi.availMem / 1048576L).toString()
+                  } catch (e: Exception) {}
+                  try {
+                      val sf = StatFs(Environment.getDataDirectory().path)
+                      storage = (sf.availableBytes / 1000000000L).toString()
+                  } catch (e: Exception) {}
+                  try {
+                      val mx = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                      vol = if (mx > 0) (audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / mx).toString() else "0"
+                  } catch (e: Exception) {}
+              }
+
+              fun render(tpl: String): String {
+                  var s = tRegex.replace(tpl) { m ->
+                      try { SimpleDateFormat(m.groupValues[1], Locale.getDefault()).format(Date()) } catch (e: Exception) { "?" }
+                  }
+                  val up = SystemClock.elapsedRealtime() / 60000L
+                  s = s.replace("{bat}", bat.toString())
+                      .replace("{chg}", if (charging) "⚡" else "")
+                      .replace("{btemp}", btemp)
+                      .replace("{net}", net)
+                      .replace("{down}", down)
+                      .replace("{up}", this.up)
+                      .replace("{ramfree}", ramFree)
+                      .replace("{ram}", ram)
+                      .replace("{storage}", storage)
+                      .replace("{vol}", vol)
+                      .replace("{notif}", NotifStore.count().toString())
+                      .replace("{temp}", temp)
+                      .replace("{wx}", wx)
+                      .replace("{uptime}", (up / 60L).toString() + "h" + (up % 60L).toString())
+                  return s
+              }
+
+              private fun emoji(code: Int): String = when (code) {
+                  0 -> "☀️"
+                  1, 2 -> "⛅"
+                  3 -> "☁️"
+                  45, 48 -> "🌫️"
+                  in 51..57 -> "🌦️"
+                  in 61..67 -> "🌧️"
+                  in 71..77 -> "❄️"
+                  in 80..82 -> "🌧️"
+                  85, 86 -> "❄️"
+                  in 95..99 -> "⛈️"
+                  else -> "🌡️"
+              }
+
+              fun fetchWeather(lat: String, lon: String) {
+                  if (lat.isBlank() || lon.isBlank()) return
+                  Thread {
+                      try {
+                          val u = URL("https://api.open-meteo.com/v1/forecast?latitude=" + lat.trim() +
+                                  "&longitude=" + lon.trim() + "&current=temperature_2m,weather_code")
+                          val c = u.openConnection() as HttpURLConnection
+                          c.connectTimeout = 8000
+                          c.readTimeout = 8000
+                          val j = JSONObject(c.inputStream.bufferedReader().readText()).getJSONObject("current")
+                          temp = Math.round(j.getDouble("temperature_2m")).toString()
+                          wx = emoji(j.getInt("weather_code"))
+                          onChange?.invoke()
+                      } catch (e: Exception) {
+                      }
+                  }.start()
+              }
+          }
+          EOF_14
 
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
