@@ -3080,7 +3080,7 @@ jobs:
               private fun ringerVec(m: Mod, v: ModuleValue): Boolean =
                   (m.kind == Kind.RINGER || m.kind == Kind.VOLUME) && m.autoIcon && m.stateIcon(v.state).isEmpty()
 
-              private fun ringerSize(m: Mod, s: Float): Float = m.textSize * (Store.cfg.fontScale / 100f) * d * s * 0.85f
+              private fun ringerSize(m: Mod, s: Float): Float = m.textSize * (Store.cfg.fontScale / 100f) * d * s * 1.0f
 
               /** Wi‑Fi, Bluetooth, clé VPN, repère GPS : dessinés tant qu'aucun emoji n'est choisi pour l'état */
               private fun vecKind(m: Mod, v: ModuleValue): Boolean {
