@@ -1,5 +1,5 @@
 name: Build APK
-run-name: Build APK 3.12.3 (${{ github.sha }})
+run-name: Build APK 3.13.0 (${{ github.sha }})
 
 on:
   push:
@@ -752,6 +752,34 @@ jobs:
                   get() = gb("cut", true)
                   set(v) {
                       p("cut", v)
+                  }
+
+              /** Barre coupée en deux autour de l'objectif */
+              var splitOn: Boolean
+                  get() = gb("spon", false)
+                  set(v) {
+                      p("spon", v)
+                  }
+
+              /** Espace entre le bord de l'objectif et chaque moitié, en dp */
+              var splitGap: Int
+                  get() = gi("spgap", 6)
+                  set(v) {
+                      p("spgap", v)
+                  }
+
+              /** true : les bouts sont creusés en rond autour de l'objectif ; false : bouts droits */
+              var splitCurve: Boolean
+                  get() = gb("spcv", true)
+                  set(v) {
+                      p("spcv", v)
+                  }
+
+              /** Largeur de la fente qui sépare vraiment les deux moitiés en haut et en bas, en dp */
+              var splitNeck: Int
+                  get() = gi("spnk", 3)
+                  set(v) {
+                      p("spnk", v)
                   }
 
               var haloOn: Boolean
@@ -3756,6 +3784,21 @@ jobs:
                   val key = Store.rev.toString() + "|" + w.toInt() + "|" + h.toInt() + "|" + (phase * 20f).toInt()
                   if (key != pathKey) {
                       path = Shapes.build(c, w, h, d, phase)
+                      if (c.holeOn && c.splitOn) {
+                          try {
+                              val r = hr0 + c.splitGap * d
+                              val cutP = Path()
+                              if (c.splitCurve) {
+                                  cutP.addCircle(hxReal, hy, r, Path.Direction.CW)
+                                  val nk = maxOf(c.splitNeck * d, 0.5f)
+                                  cutP.addRect(hxReal - nk, -2f, hxReal + nk, h + 2f, Path.Direction.CW)
+                              } else {
+                                  cutP.addRect(hxReal - r, -2f, hxReal + r, h + 2f, Path.Direction.CW)
+                              }
+                              path.op(cutP, Path.Op.DIFFERENCE)
+                          } catch (e: Exception) {
+                          }
+                      }
                       pathKey = key
                   }
 
@@ -3778,7 +3821,7 @@ jobs:
                   val cy = h / 2f
                   val gap = c.spacing * d
                   val edge = c.padEdge * d
-                  val hp = if (inside) c.holePad * d else gap / 2f
+                  val hp = (if (inside) c.holePad * d else gap / 2f) + (if (c.holeOn && c.splitOn) c.splitGap * d else 0f)
                   drawRegion(canvas, visibleMods(c, 0), visibleMods(c, 1), edge, hx - hr - hp, cy, gap)
                   drawRegion(canvas, visibleMods(c, 2), visibleMods(c, 3), hx + hr + hp, w - edge, cy, gap)
 
@@ -7553,6 +7596,17 @@ jobs:
                       b.addView(ui.slider("Marge entre le trou et les infos", 0, 30, { c.holePad }, { c.holePad = it }, " dp"))
                       b.addView(ui.toggle("Rien ne s'affiche derrière (découpe)", { c.cut }, { c.cut = it }))
 
+                      b.addView(ui.section("Barre coupée au milieu"))
+                      b.addView(ui.toggle("Couper la barre autour de l'objectif", { c.splitOn }, { c.splitOn = it }) { rebuild() })
+                      if (c.splitOn) {
+                          b.addView(ui.slider("Espace entre l'objectif et chaque moitié", 0, 40, { c.splitGap }, { c.splitGap = it }, " dp"))
+                          b.addView(ui.toggle("Bouts creusés en rond autour de l'objectif", { c.splitCurve }, { c.splitCurve = it }) { rebuild() })
+                          if (c.splitCurve) {
+                              b.addView(ui.slider("Largeur de la fente en haut et en bas", 0, 40, { c.splitNeck }, { c.splitNeck = it }, " dp"))
+                          }
+                          b.addView(ui.hint("La barre est coupée en deux moitiés, centrées sur l'objectif (position et diamètre réglés ci-dessus). Les infos se décalent automatiquement. Décoche « Bouts creusés » pour des bouts bien droits."))
+                      }
+
                       b.addView(ui.section("Bouton sur l'encoche"))
                       b.addView(ui.hint("Touche l'objectif pour déclencher une action."))
                       b.addView(ui.chips("Appui court", Actions.names, { c.holeTap }, { c.holeTap = it }))
@@ -8076,8 +8130,8 @@ jobs:
                   applicationId = "com.example.island"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 49
-                  versionName = "3.12.3"
+                  versionCode = 50
+                  versionName = "3.13.0"
               }
 
               compileOptions {
