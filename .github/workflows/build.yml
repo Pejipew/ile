@@ -1,5 +1,5 @@
 name: Build APK
-run-name: Build APK 3.17.0 (${{ github.sha }})
+run-name: Build APK 3.17.1 (${{ github.sha }})
 
 on:
   push:
@@ -706,6 +706,13 @@ jobs:
                   get() = gi("swd", 40).coerceIn(10, 200)
                   set(v) {
                       p("swd", v)
+                  }
+
+              /** La barre cachée par un glissé revient quand on retourne sur l'écran d'accueil */
+              var barSwipeHome: Boolean
+                  get() = gb("swhm", true)
+                  set(v) {
+                      p("swhm", v)
                   }
 
               /** Réapparition de la barre au bout de n secondes (0 : à l'extinction de l'écran) */
@@ -5216,6 +5223,7 @@ jobs:
               private var swipeX = 0f
               private var swipeY = 0f
               private var swipeDone = false
+              private var swipeFromHome = false
               private val restoreSwipe = Runnable { showBarAfterSwipe() }
               private var haloAnim: ValueAnimator? = null
 
@@ -5640,10 +5648,23 @@ jobs:
               }
 
               /** Appelé quand l'appli au premier plan change */
+              /** Vrai si pkg est l'appli d'accueil (le launcher) */
+              private fun isHome(pkg: String): Boolean {
+                  if (pkg.isEmpty()) return false
+                  return try {
+                      val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                      svc.packageManager.resolveActivity(i, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == pkg
+                  } catch (e: Exception) {
+                      false
+                  }
+              }
+
               fun setForeground(pkg: String) {
                   if (pkg == fgPkg) return
                   fgPkg = pkg
                   manual = -1
+                  // barre cachée par un glissé : elle revient quand on retourne à l'écran d'accueil (sauf si le glissé a été fait sur l'accueil même)
+                  if (swipeHidden && Store.cfg.barSwipeHome && !swipeFromHome && isHome(pkg)) handler.post { showBarAfterSwipe() }
                   handler.post { updateVisibility() }
               }
 
@@ -5680,6 +5701,7 @@ jobs:
               
               private fun hideBarBySwipe() {
                   handler.removeCallbacks(restoreSwipe)
+                  swipeFromHome = isHome(fgPkg)
                   val secs = Store.cfg.barSwipeSecs
                   bar.animate().cancel()
                   bar.animate().alpha(0f).setDuration(180L).withEndAction {
@@ -6595,6 +6617,7 @@ jobs:
                       b.addView(ui.chips("Sens du glissé", listOf("↔️ Gauche ou droite", "⬅️ Gauche", "➡️ Droite"), { c.barSwipeDir }, { c.barSwipeDir = it }))
                       b.addView(ui.slider("Distance du glissé", 10, 150, { c.barSwipeDist.coerceAtMost(150) }, { c.barSwipeDist = it }, " dp"))
                       b.addView(ui.slider("Réapparaît après (0 = à l'extinction de l'écran)", 0, 120, { c.barSwipeSecs }, { c.barSwipeSecs = it }, " s"))
+                      b.addView(ui.toggle("Réapparaît aussi en revenant à l'écran d'accueil", { c.barSwipeHome }, { c.barSwipeHome = it }))
                       b.addView(ui.hint("Un glissé vers le bas sur la barre ouvre toujours le panneau de notifications (il s'ouvre d'un coup, sans suivre le doigt). Un simple appui sur la barre ne fait rien."))
                   }
                   b.addView(ui.slider("Taille de toutes les polices", 50, 200, { c.fontScale }, { c.fontScale = it }, " %"))
@@ -7164,8 +7187,8 @@ jobs:
                   applicationId = "com.example.island"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 56
-                  versionName = "3.17.0"
+                  versionCode = 57
+                  versionName = "3.17.1"
               }
 
               compileOptions {
