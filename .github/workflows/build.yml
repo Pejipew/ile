@@ -1,5 +1,5 @@
 name: Build APK
-run-name: Build APK 3.15.0 (${{ github.sha }})
+run-name: Build APK 3.16.1 (${{ github.sha }})
 
 on:
   push:
@@ -568,19 +568,13 @@ jobs:
           /** Tous les réglages de la barre (stockés en JSON) */
           class Config(val j: JSONObject) {
               val mods = ArrayList<Mod>()
-              val tiles = ArrayList<Tile>()
 
               init {
                   val a = j.optJSONArray("mods")
                   if (a != null) {
                       for (i in 0 until a.length()) mods.add(Mod(a.getJSONObject(i)))
                   }
-                  val ta = j.optJSONArray("tiles")
-                  if (ta != null) {
-                      for (i in 0 until ta.length()) tiles.add(Tile(ta.getJSONObject(i)))
-                  } else {
-                      tiles.add(Tile.create("Heure + secondes", Kind.TIME, Kind.TIME, 2, 10))
-                  }
+                  j.remove("tiles")
               }
 
               private fun gi(k: String, d: Int): Int = j.optInt(k, d)
@@ -691,6 +685,126 @@ jobs:
                   get() = gi("fill", 0xFF000000.toInt())
                   set(v) {
                       p("fill", v)
+                  }
+
+              /** ---- Dégradé de la barre ---- */
+              var barGradOn: Boolean
+                  get() = gb("bgon", false)
+                  set(v) {
+                      p("bgon", v)
+                  }
+
+              /** 0 linéaire, 1 radial, 2 balayage (autour d'un point) */
+              var barGradType: Int
+                  get() = gi("bgt", 0).coerceIn(0, 2)
+                  set(v) {
+                      p("bgt", v)
+                  }
+
+              var barGradCount: Int
+                  get() = gi("bgn", 2).coerceIn(2, 6)
+                  set(v) {
+                      p("bgn", v)
+                  }
+
+              fun barGradColor(i: Int): Int {
+                  val d = intArrayOf(
+                      0xFF7C4DFF.toInt(), 0xFF18FFFF.toInt(), 0xFFE040FB.toInt(),
+                      0xFFFF4081.toInt(), 0xFFFFEA00.toInt(), 0xFF00E676.toInt()
+                  )
+                  return gi("bgc" + i, d[i.coerceIn(0, 5)])
+              }
+
+              fun setBarGradColor(i: Int, v: Int) {
+                  p("bgc" + i, v)
+              }
+
+              /** Motif : 0 simple (de la 1re à la dernière couleur), 1 boucle (la dernière rejoint la 1re), 2 aller-retour */
+              var barGradMode: Int
+                  get() = gi("bgm", 0).coerceIn(0, 2)
+                  set(v) {
+                      p("bgm", v)
+                  }
+
+              /** Fondu entre les couleurs (sinon bandes nettes) */
+              var barGradSmooth: Boolean
+                  get() = gb("bgs", true)
+                  set(v) {
+                      p("bgs", v)
+                  }
+
+              /** Direction (linéaire) ou position de départ (balayage), en degrés */
+              var barGradAngle: Int
+                  get() = gi("bga", 0)
+                  set(v) {
+                      p("bga", v)
+                  }
+
+              /** Nombre de fois que le motif se répète sur la barre */
+              var barGradRep: Int
+                  get() = gi("bgrp", 1).coerceIn(1, 6)
+                  set(v) {
+                      p("bgrp", v)
+                  }
+
+              /** Le motif défile (linéaire, radial) ou tourne (balayage) en continu */
+              var barGradAnim: Boolean
+                  get() = gb("bgan", false)
+                  set(v) {
+                      p("bgan", v)
+                  }
+
+              /** Durée d'un cycle d'animation, en secondes */
+              var barGradSecs: Int
+                  get() = gi("bgsp", 6).coerceIn(1, 60)
+                  set(v) {
+                      p("bgsp", v)
+                  }
+
+              var barGradReverse: Boolean
+                  get() = gb("bgrv", false)
+                  set(v) {
+                      p("bgrv", v)
+                  }
+
+              /** Centre du dégradé radial ou du balayage, en % de la largeur et de la hauteur de la barre */
+              var barGradCx: Int
+                  get() = gi("bgx", 50).coerceIn(0, 100)
+                  set(v) {
+                      p("bgx", v)
+                  }
+
+              var barGradCy: Int
+                  get() = gi("bgy", 50).coerceIn(0, 100)
+                  set(v) {
+                      p("bgy", v)
+                  }
+
+              /** Opacité du dégradé posé sur la couleur de fond, de 0 à 100 % */
+              var barGradAlpha: Int
+                  get() = gi("bgal", 100).coerceIn(0, 100)
+                  set(v) {
+                      p("bgal", v)
+                  }
+
+              /** Le contour prend aussi le dégradé */
+              var barGradBorder: Boolean
+                  get() = gb("bgbd", false)
+                  set(v) {
+                      p("bgbd", v)
+                  }
+
+              /** Une seule couleur pour le texte de toutes les infos */
+              var fontOn: Boolean
+                  get() = gb("fnon", false)
+                  set(v) {
+                      p("fnon", v)
+                  }
+
+              var fontColor: Int
+                  get() = gi("fncol", 0xFFFFFFFF.toInt())
+                  set(v) {
+                      p("fncol", v)
                   }
 
               var border: Int
@@ -1140,9 +1254,6 @@ jobs:
                   val a = JSONArray()
                   for (m in mods) a.put(m.j)
                   j.put("mods", a)
-                  val ta = JSONArray()
-                  for (t in tiles) ta.put(t.j)
-                  j.put("tiles", ta)
                   return j
               }
 
@@ -2535,11 +2646,17 @@ jobs:
           import android.content.Context
           import android.graphics.BlurMaskFilter
           import android.graphics.Canvas
+          import android.graphics.Color
+          import android.graphics.LinearGradient
+          import android.graphics.Matrix
           import android.graphics.Paint
           import android.graphics.Path
           import android.graphics.PorterDuff
           import android.graphics.PorterDuffXfermode
+          import android.graphics.RadialGradient
           import android.graphics.RectF
+          import android.graphics.Shader
+          import android.graphics.SweepGradient
           import android.graphics.Typeface
           import android.view.View
           import android.view.animation.LinearInterpolator
@@ -2556,13 +2673,14 @@ jobs:
               }
               private val tp = Paint(Paint.ANTI_ALIAS_FLAG)
               private val lp = Paint(Paint.ANTI_ALIAS_FLAG)
+              private val gradMx = Matrix()
+
+              /** Avancement de l'animation du dégradé (0 à 1) */
+              private var gT = 0f
+              private var gAnim: ValueAnimator? = null
+              private var gAnimMs = 0L
               private val rect = RectF()
               private val ledPath = Path()
-
-              /** Zones des infos telles que dessinées (par type d'info) : sert à poser les zones d'appui des tuiles tiroir */
-              val hits = HashMap<String, RectF>()
-              private val hitsNew = HashMap<String, RectF>()
-              var onHits: (() -> Unit)? = null
 
               /** Vrai : seule la forme nue de la barre est dessinée, sans aucune info */
               var infosHidden = false
@@ -2706,22 +2824,147 @@ jobs:
 
               fun syncAnim() {
                   val c = Store.cfg
-                  val need = c.shape == 5 && c.waveAnim && isAttachedToWindow && visibility == VISIBLE
+                  val shown = isAttachedToWindow && visibility == VISIBLE
+                  val need = c.shape == 5 && c.waveAnim && shown
                   if (!need) {
                       anim?.cancel()
                       anim = null
-                      return
-                  }
-                  if (anim != null) return
-                  anim = ValueAnimator.ofFloat(0f, (2.0 * Math.PI).toFloat()).apply {
-                      duration = 3000L
-                      repeatCount = ValueAnimator.INFINITE
-                      interpolator = LinearInterpolator()
-                      addUpdateListener {
-                          phase = it.animatedValue as Float
-                          invalidate()
+                  } else if (anim == null) {
+                      anim = ValueAnimator.ofFloat(0f, (2.0 * Math.PI).toFloat()).apply {
+                          duration = 3000L
+                          repeatCount = ValueAnimator.INFINITE
+                          interpolator = LinearInterpolator()
+                          addUpdateListener {
+                              phase = it.animatedValue as Float
+                              invalidate()
+                          }
+                          start()
                       }
-                      start()
+                  }
+
+                  // animation du dégradé (le motif défile ou tourne)
+                  val gNeed = c.barGradOn && c.barGradMode != 0 && c.barGradAnim && shown
+                  if (!gNeed) {
+                      gAnim?.cancel()
+                      gAnim = null
+                  } else {
+                      val ms = c.barGradSecs * 1000L
+                      if (gAnim == null || gAnimMs != ms) {
+                          gAnim?.cancel()
+                          gAnimMs = ms
+                          gAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+                              duration = ms
+                              repeatCount = ValueAnimator.INFINITE
+                              interpolator = LinearInterpolator()
+                              addUpdateListener {
+                                  gT = it.animatedValue as Float
+                                  invalidate()
+                              }
+                              start()
+                          }
+                      }
+                  }
+              }
+
+              private fun lerpArgb(a: Int, b: Int, f: Float): Int {
+                  fun ch(sh: Int): Int {
+                      val x = (a shr sh) and 0xFF
+                      val y = (b shr sh) and 0xFF
+                      return (x + (y - x) * f).toInt().coerceIn(0, 255)
+                  }
+                  return (ch(24) shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+              }
+
+              /** Couleurs et positions (de 0 à 1) du dégradé : simple, ou motif qui boucle / fait l'aller-retour, répété et décalé de shift */
+              private fun gradStops(cols: IntArray, smooth: Boolean, mode: Int, rep: Int, shift: Float): Pair<IntArray, FloatArray> {
+                  val n = cols.size
+                  if (mode == 0) {
+                      if (smooth) return Pair(cols, FloatArray(n) { it.toFloat() / (n - 1) })
+                      val arr = IntArray(n * 2) { cols[it / 2] }
+                      val pos = FloatArray(n * 2) { if (it % 2 == 0) (it / 2).toFloat() / n else ((it / 2) + 1).toFloat() / n }
+                      pos[0] = 0f
+                      pos[n * 2 - 1] = 1f
+                      return Pair(arr, pos)
+                  }
+                  val seq = ArrayList<Int>()
+                  for (x in cols) seq.add(x)
+                  if (mode == 2) for (i in n - 2 downTo 1) seq.add(cols[i])
+                  val m = seq.size
+                  val period = 1f / rep
+                  val pc = ArrayList<Int>()
+                  val pp = ArrayList<Float>()
+                  for (cy in -1..rep) {
+                      for (k in 0 until m) {
+                          val a = (cy + k / m.toFloat() + shift) * period
+                          val b = (cy + (k + 1) / m.toFloat() + shift) * period
+                          pc.add(seq[k])
+                          pp.add(a)
+                          if (!smooth) {
+                              pc.add(seq[k])
+                              pp.add(b)
+                          }
+                      }
+                  }
+                  fun colorAt(x: Float): Int {
+                      var i = 0
+                      while (i + 1 < pp.size && pp[i + 1] <= x) i++
+                      if (!smooth || i + 1 >= pp.size) return pc[i]
+                      val a = pp[i]
+                      val b = pp[i + 1]
+                      val f = if (b > a) ((x - a) / (b - a)).coerceIn(0f, 1f) else 0f
+                      return lerpArgb(pc[i], pc[i + 1], f)
+                  }
+                  val oc = ArrayList<Int>()
+                  val op = ArrayList<Float>()
+                  oc.add(colorAt(0f))
+                  op.add(0f)
+                  for (i in pp.indices) {
+                      if (pp[i] > 0f && pp[i] < 1f) {
+                          oc.add(pc[i])
+                          op.add(pp[i])
+                      }
+                  }
+                  oc.add(colorAt(1f))
+                  op.add(1f)
+                  return Pair(oc.toIntArray(), op.toFloatArray())
+              }
+
+              /** Dégradé de la barre pour une barre de w × h pixels, ou null s'il est désactivé */
+              private fun gradShader(c: Config, w: Float, h: Float): Shader? {
+                  if (!c.barGradOn) return null
+                  val n = c.barGradCount
+                  val al = c.barGradAlpha / 100f
+                  val cols = IntArray(n) {
+                      val x = c.barGradColor(it)
+                      ((Color.alpha(x) * al).toInt().coerceIn(0, 255) shl 24) or (x and 0x00FFFFFF)
+                  }
+                  val type = c.barGradType
+                  val still = c.barGradMode == 0
+                  // le balayage fait le tour complet : il boucle toujours
+                  val mode = if (still && type == 2) 1 else c.barGradMode
+                  val rep = if (still) 1 else c.barGradRep
+                  val shift = if (still || !c.barGradAnim) 0f else if (c.barGradReverse) 1f - gT else gT
+                  val st = gradStops(cols, c.barGradSmooth, mode, rep, shift)
+                  val cx = w * c.barGradCx / 100f
+                  val cy = h * c.barGradCy / 100f
+                  return when (type) {
+                      0 -> {
+                          val a = Math.toRadians(c.barGradAngle.toDouble())
+                          val dx = Math.cos(a).toFloat()
+                          val dy = Math.sin(a).toFloat()
+                          val half = ((Math.abs(w * dx) + Math.abs(h * dy)) / 2f).coerceAtLeast(1f)
+                          LinearGradient(w / 2f - dx * half, h / 2f - dy * half, w / 2f + dx * half, h / 2f + dy * half, st.first, st.second, Shader.TileMode.CLAMP)
+                      }
+                      1 -> {
+                          val rr = Math.hypot(maxOf(cx, w - cx).toDouble(), maxOf(cy, h - cy).toDouble()).toFloat().coerceAtLeast(1f)
+                          RadialGradient(cx, cy, rr, st.first, st.second, Shader.TileMode.CLAMP)
+                      }
+                      else -> {
+                          val sh = SweepGradient(cx, cy, st.first, st.second)
+                          gradMx.setRotate(c.barGradAngle.toFloat(), cx, cy)
+                          sh.setLocalMatrix(gradMx)
+                          sh
+                      }
                   }
               }
 
@@ -2733,6 +2976,8 @@ jobs:
               override fun onDetachedFromWindow() {
                   anim?.cancel()
                   anim = null
+                  gAnim?.cancel()
+                  gAnim = null
                   super.onDetachedFromWindow()
               }
 
@@ -2969,7 +3214,7 @@ jobs:
                   tp.typeface = face(m)
                   tp.textSize = m.textSize * (Store.cfg.fontScale / 100f) * d * s
                   val vv = vals[m.id]
-                  tp.color = if (m.autoText && vv != null) (if (vv.active) vv.led else tc("inactive", Pal.GRAY)) else m.textColor
+                  tp.color = if (Store.cfg.fontOn) Store.cfg.fontColor else if (m.autoText && vv != null) (if (vv.active) vv.led else tc("inactive", Pal.GRAY)) else m.textColor
               }
 
               private fun notifTotal(m: Mod): Int = minOf(m.opt + 2, engine.notifItems().size)
@@ -3653,32 +3898,6 @@ jobs:
                   return out
               }
 
-              private fun noteHit(m: Mod, x: Float, w: Float) {
-                  if (rot != 0 || w <= 0f || m.kind == Kind.SPACER) return
-                  val k = m.kind.name
-                  if (hitsNew.containsKey(k)) return
-                  val sx = x + m.shiftX * d
-                  hitsNew[k] = RectF(sx, 0f, sx + w, curLh)
-              }
-
-              private fun commitHits() {
-                  var changed = hits.size != hitsNew.size
-                  if (!changed) {
-                      for ((k, r) in hitsNew) {
-                          val o = hits[k]
-                          if (o == null || Math.abs(o.left - r.left) > 1.5f || Math.abs(o.right - r.right) > 1.5f || Math.abs(o.bottom - r.bottom) > 1.5f) {
-                              changed = true
-                              break
-                          }
-                      }
-                  }
-                  if (!changed) return
-                  hits.clear()
-                  for ((k, r) in hitsNew) hits[k] = RectF(r)
-                  val cb = onHits
-                  if (cb != null) post { cb() }
-              }
-
               /** Une moitié de barre : la zone a part du début, la zone b colle à la fin */
               private fun drawRegion(canvas: Canvas, a: List<Mod>, b: List<Mod>, start: Float, end: Float, cy: Float, gap: Float) {
                   val avail = end - start
@@ -3695,13 +3914,11 @@ jobs:
                   val gbs = if (b.size > 1) gap * s * (b.size - 1) else 0f
                   var x = start
                   for (i in a.indices) {
-                      noteHit(a[i], x, wa[i])
                       drawMod(canvas, a[i], x, cy, s)
                       x += wa[i] + gap * s
                   }
                   var xb = end - (wb.sum() + gbs)
                   for (i in b.indices) {
-                      noteHit(b[i], xb, wb[i])
                       drawMod(canvas, b[i], xb, cy, s)
                       xb += wb[i] + gap * s
                   }
@@ -3716,7 +3933,6 @@ jobs:
                   val h = (if (sideways) width else height).toFloat()
                   if (w <= 0f || h <= 0f) return
                   curLh = h
-                  hitsNew.clear()
                   canvas.save()
                   if (rot != 0) Rot.apply(canvas, rot, w, h)
 
@@ -3756,10 +3972,20 @@ jobs:
                   fillPaint.shader = null
                   fillPaint.color = c.fill
                   canvas.drawPath(path, fillPaint)
+                  val gs = gradShader(c, w, h)
+                  if (gs != null) {
+                      fillPaint.color = Color.WHITE
+                      fillPaint.shader = gs
+                      canvas.drawPath(path, fillPaint)
+                      fillPaint.shader = null
+                  }
                   if (c.borderW > 0) {
-                      strokePaint.color = c.border
+                      val bs = if (gs != null && c.barGradBorder) gs else null
+                      strokePaint.shader = bs
+                      strokePaint.color = if (bs != null) Color.WHITE else c.border
                       strokePaint.strokeWidth = c.borderW * d
                       canvas.drawPath(path, strokePaint)
+                      strokePaint.shader = null
                   }
 
                   // infos
@@ -3781,7 +4007,6 @@ jobs:
                       canvas.drawCircle(hxReal, hy, hr0, clearPaint)
                   }
                   canvas.restoreToCount(sc)
-                  commitHits()
                   if (Store.psEdit == "bs_" && c.shape == 8) {
                       val pn = c.psN("bs_")
                       val pxs = FloatArray(pn * 2)
@@ -4901,520 +5126,6 @@ jobs:
           }
           KOTLIN_EOF
 
-          mkdir -p app/src/main/java/com/example/island
-          cat > app/src/main/java/com/example/island/Tiles.kt <<'KOTLIN_EOF'
-          package com.example.island
-
-          import android.accessibilityservice.AccessibilityService
-          import android.content.Context
-          import android.graphics.Canvas
-          import android.graphics.Paint
-          import android.graphics.RectF
-          import android.graphics.Typeface
-          import android.os.Handler
-          import android.view.GestureDetector
-          import android.view.Gravity
-          import android.view.MotionEvent
-          import android.view.View
-          import android.view.WindowManager
-          import android.view.animation.PathInterpolator
-          import org.json.JSONObject
-          import java.util.UUID
-
-          /** Tuile tiroir : une tuile réglable qui s'ouvre juste sous la barre quand on appuie sur une info */
-          class Tile(val j: JSONObject) {
-              private fun gi(k: String, d: Int): Int = j.optInt(k, d)
-              private fun gb(k: String, d: Boolean): Boolean = j.optBoolean(k, d)
-              private fun gs(k: String, d: String): String = j.optString(k, d)
-              private fun p(k: String, v: Any) {
-                  j.put(k, v)
-                  Store.rev++
-              }
-
-              private fun kindOf(s: String): Kind = try {
-                  Kind.valueOf(s)
-              } catch (e: Exception) {
-                  Kind.TIME
-              }
-
-              val id: String
-                  get() = j.optString("id")
-
-              var name: String
-                  get() = gs("name", "Tuile")
-                  set(v) {
-                      p("name", v)
-                  }
-
-              var enabled: Boolean
-                  get() = gb("on", true)
-                  set(v) {
-                      p("on", v)
-                  }
-
-              /** Info de la barre qui ouvre la tuile quand on appuie dessus (nom d'un Kind) */
-              var trigger: String
-                  get() = gs("trig", "TIME")
-                  set(v) {
-                      p("trig", v)
-                  }
-
-              /** Contenu affiché dans la tuile (nom d'un Kind) */
-              var source: String
-                  get() = gs("src", "TIME")
-                  set(v) {
-                      p("src", v)
-                  }
-
-              /** Format du contenu (mêmes choix que l'info dans la barre) */
-              var option: Int
-                  get() = gi("opt", 2)
-                  set(v) {
-                      p("opt", v)
-                  }
-
-              var custom: String
-                  get() = gs("text", "")
-                  set(v) {
-                      p("text", v)
-                  }
-
-              /** Durée avant fermeture automatique, en secondes (0 = reste ouverte jusqu'à un nouvel appui) */
-              var secs: Int
-                  get() = gi("secs", 10)
-                  set(v) {
-                      p("secs", v)
-                  }
-
-              var w: Int
-                  get() = gi("w", 150)
-                  set(v) {
-                      p("w", v)
-                  }
-
-              var h: Int
-                  get() = gi("h", 44)
-                  set(v) {
-                      p("h", v)
-                  }
-
-              /** Distance entre le bas de la barre et la tuile, en dp */
-              var gap: Int
-                  get() = gi("gap", 6)
-                  set(v) {
-                      p("gap", v)
-                  }
-
-              var shiftX: Int
-                  get() = gi("dx", 0)
-                  set(v) {
-                      p("dx", v)
-                  }
-
-              var radius: Int
-                  get() = gi("r", 22)
-                  set(v) {
-                      p("r", v)
-                  }
-
-              var bg: Int
-                  get() = gi("bg", 0xFF000000.toInt())
-                  set(v) {
-                      p("bg", v)
-                  }
-
-              var fg: Int
-                  get() = gi("fg", 0xFFFFFFFF.toInt())
-                  set(v) {
-                      p("fg", v)
-                  }
-
-              var textSize: Int
-                  get() = gi("ts", 22)
-                  set(v) {
-                      p("ts", v)
-                  }
-
-              var bold: Boolean
-                  get() = gb("b", true)
-                  set(v) {
-                      p("b", v)
-                  }
-
-              var borderW: Int
-                  get() = gi("bw", 0)
-                  set(v) {
-                      p("bw", v)
-                  }
-
-              var borderColor: Int
-                  get() = gi("bc", 0xFF7C4DFF.toInt())
-                  set(v) {
-                      p("bc", v)
-                  }
-
-              /** Le texte prend la couleur de l'info (celle de sa LED) au lieu de la couleur fixe */
-              var autoColor: Boolean
-                  get() = gb("auto", false)
-                  set(v) {
-                      p("auto", v)
-                  }
-
-              val triggerKind: Kind
-                  get() = kindOf(trigger)
-
-              val sourceKind: Kind
-                  get() = kindOf(source)
-
-              /** Info utilisée pour calculer le contenu de la tuile (même calcul que dans la barre) */
-              fun contentMod(): Mod {
-                  val m = Mod.create(sourceKind, false)
-                  m.j.put("id", "t_" + id)
-                  m.opt = option
-                  if (sourceKind == Kind.CUSTOM) m.text = custom
-                  return m
-              }
-
-              companion object {
-                  fun newId(): String = UUID.randomUUID().toString().take(8)
-
-                  fun create(name: String, trig: Kind, src: Kind, opt: Int, secs: Int): Tile {
-                      val t = Tile(JSONObject())
-                      t.j.put("id", newId())
-                      t.j.put("name", name)
-                      t.j.put("trig", trig.name)
-                      t.j.put("src", src.name)
-                      t.j.put("opt", opt)
-                      t.j.put("secs", secs)
-                      return t
-                  }
-              }
-          }
-
-          /** La tuile elle-même : un rectangle arrondi avec un texte centré */
-          class TileView(ctx: Context) : View(ctx) {
-              private val d = ctx.resources.displayMetrics.density
-              private val bgP = Paint(Paint.ANTI_ALIAS_FLAG)
-              private val bdP = Paint(Paint.ANTI_ALIAS_FLAG)
-              private val tp = Paint(Paint.ANTI_ALIAS_FLAG)
-              private val rect = RectF()
-
-              var text = ""
-              var bg = 0xFF000000.toInt()
-              var fg = 0xFFFFFFFF.toInt()
-              var bc = 0xFF7C4DFF.toInt()
-              var bw = 0
-              var radius = 22
-              var ts = 22
-              var bold = true
-
-              init {
-                  bdP.style = Paint.Style.STROKE
-                  tp.textAlign = Paint.Align.CENTER
-              }
-
-              override fun onDraw(canvas: Canvas) {
-                  val w = width.toFloat()
-                  val h = height.toFloat()
-                  if (w <= 0f || h <= 0f) return
-                  val bwp = bw * d
-                  rect.set(bwp / 2f, bwp / 2f, w - bwp / 2f, h - bwp / 2f)
-                  val rr = minOf(radius * d, rect.height() / 2f)
-                  bgP.color = bg
-                  canvas.drawRoundRect(rect, rr, rr, bgP)
-                  if (bw > 0) {
-                      bdP.color = bc
-                      bdP.strokeWidth = bwp
-                      canvas.drawRoundRect(rect, rr, rr, bdP)
-                  }
-                  tp.color = fg
-                  tp.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                  var size = ts * d
-                  tp.textSize = size
-                  val maxW = w - 2f * (rr * 0.45f + 6f * d)
-                  while (size > 8f * d && tp.measureText(text) > maxW) {
-                      size -= d * 0.5f
-                      tp.textSize = size
-                  }
-                  canvas.drawText(text, w / 2f, h / 2f - (tp.ascent() + tp.descent()) / 2f, tp)
-              }
-          }
-
-          /** Gère les zones d'appui posées sur les infos de la barre et la tuile qui s'ouvre juste en dessous */
-          class TileHost(
-              private val svc: AccessibilityService,
-              private val wm: WindowManager,
-              private val bar: BarView,
-              private val engine: StatusEngine,
-              private val handler: Handler,
-              private val d: Float,
-              private val makeLp: (Int, Int, Boolean) -> WindowManager.LayoutParams,
-              private val barLp: () -> WindowManager.LayoutParams?,
-              private val rotation: () -> Int,
-              private val screenW: () -> Int
-          ) {
-              private val triggers = HashMap<String, View>()
-              private val triggerLps = HashMap<String, WindowManager.LayoutParams>()
-              private var active = false
-              private var view: TileView? = null
-              private var lp: WindowManager.LayoutParams? = null
-              private var openId: String? = null
-              private var content: Mod? = null
-              private var contentSig = ""
-              private var closeAt = 0L
-              private val easeOpen = PathInterpolator(0.2f, 0f, 0f, 1f)
-              private val easeClose = PathInterpolator(0.4f, 0f, 0.2f, 1f)
-
-              private val tick = object : Runnable {
-                  override fun run() {
-                      if (openId == null || view == null) return
-                      val now = System.currentTimeMillis()
-                      if (closeAt > 0L && now >= closeAt) {
-                          close(true)
-                          return
-                      }
-                      refreshText()
-                      handler.postDelayed(this, 1000L - (now % 1000L) + 5L)
-                  }
-              }
-
-              /** Les zones d'appui n'existent que quand la barre est visible */
-              fun setActive(on: Boolean) {
-                  if (active == on) return
-                  active = on
-                  if (!on) closeNow()
-                  sync()
-              }
-
-              /** Pose, déplace ou retire les zones d'appui selon la barre dessinée, et replace la tuile ouverte */
-              fun sync() {
-                  val c = Store.cfg
-                  val bl = barLp()
-                  val want = HashSet<String>()
-                  if (active && rotation() == 0 && bl != null) {
-                      for (t in c.tiles) {
-                          if (!t.enabled) continue
-                          val r = bar.hits[t.trigger] ?: continue
-                          want.add(t.id)
-                          placeTrigger(t, r, bl)
-                      }
-                  }
-                  for (k in triggers.keys.toList()) {
-                      if (!want.contains(k)) removeTrigger(k)
-                  }
-                  val oid = openId
-                  if (oid != null) {
-                      val t = c.tiles.firstOrNull { it.id == oid }
-                      if (t == null || !t.enabled) closeNow() else layoutTile(t, true)
-                  }
-              }
-
-              private fun placeTrigger(t: Tile, r: RectF, bl: WindowManager.LayoutParams) {
-                  val pad = (6f * d).toInt()
-                  val x = bl.x + r.left.toInt() - pad
-                  val y = bl.y
-                  val w = maxOf(1, r.width().toInt() + pad * 2)
-                  val h = maxOf(1, bl.height)
-                  val old = triggers[t.id]
-                  val oldLp = triggerLps[t.id]
-                  if (old != null && oldLp != null) {
-                      if (oldLp.x != x || oldLp.y != y || oldLp.width != w || oldLp.height != h) {
-                          oldLp.x = x
-                          oldLp.y = y
-                          oldLp.width = w
-                          oldLp.height = h
-                          try {
-                              wm.updateViewLayout(old, oldLp)
-                          } catch (e: Exception) {
-                          }
-                      }
-                      return
-                  }
-                  val tid = t.id
-                  val nv = View(svc)
-                  val l = makeLp(w, h, true)
-                  l.gravity = Gravity.TOP or Gravity.LEFT
-                  l.x = x
-                  l.y = y
-                  val gd = GestureDetector(svc, object : GestureDetector.SimpleOnGestureListener() {
-                      private var swiped = false
-
-                      override fun onDown(e: MotionEvent): Boolean {
-                          swiped = false
-                          return true
-                      }
-
-                      override fun onSingleTapUp(e: MotionEvent): Boolean {
-                          toggle(tid)
-                          return true
-                      }
-
-                      // un glissement vers le bas depuis l'info ouvre toujours le panneau de notifications
-                      override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
-                          if (e1 != null && !swiped && e2.rawY - e1.rawY > 28f * d) {
-                              swiped = true
-                              svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
-                          }
-                          return true
-                      }
-                  })
-                  nv.setOnTouchListener { _, e -> gd.onTouchEvent(e) }
-                  try {
-                      wm.addView(nv, l)
-                  } catch (e: Exception) {
-                      return
-                  }
-                  triggers[tid] = nv
-                  triggerLps[tid] = l
-              }
-
-              private fun removeTrigger(k: String) {
-                  val v = triggers.remove(k)
-                  triggerLps.remove(k)
-                  if (v != null) {
-                      try {
-                          wm.removeView(v)
-                      } catch (e: Exception) {
-                      }
-                  }
-              }
-
-              private fun toggle(id: String) {
-                  if (openId == id) close(true) else open(id)
-              }
-
-              private fun sig(t: Tile): String = t.source + "|" + t.option + "|" + t.custom
-
-              /** Ouvre la tuile : elle se déplie depuis l'info, sans fondu ni rebond */
-              fun open(id: String) {
-                  val t = Store.cfg.tiles.firstOrNull { it.id == id } ?: return
-                  if (barLp() == null) return
-                  closeNow()
-                  val tv = TileView(svc)
-                  val l = makeLp(10, 10, true)
-                  l.flags = l.flags or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
-                  l.gravity = Gravity.TOP or Gravity.LEFT
-                  view = tv
-                  lp = l
-                  openId = id
-                  content = t.contentMod()
-                  contentSig = sig(t)
-                  layoutTile(t, false)
-                  refreshText()
-                  try {
-                      wm.addView(tv, l)
-                  } catch (e: Exception) {
-                      view = null
-                      lp = null
-                      openId = null
-                      content = null
-                      return
-                  }
-                  tv.setOnClickListener { close(true) }
-                  tv.scaleX = 0.6f
-                  tv.scaleY = 0.15f
-                  tv.animate().scaleX(1f).scaleY(1f).setDuration(220L).setInterpolator(easeOpen).start()
-                  val now = System.currentTimeMillis()
-                  closeAt = if (t.secs > 0) now + t.secs * 1000L else 0L
-                  handler.removeCallbacks(tick)
-                  handler.postDelayed(tick, 1000L - (now % 1000L) + 5L)
-              }
-
-              /** Ferme la tuile (avec une animation inverse de l'ouverture) */
-              fun close(animated: Boolean) {
-                  val v = view ?: return
-                  handler.removeCallbacks(tick)
-                  openId = null
-                  content = null
-                  if (!animated) {
-                      v.animate().cancel()
-                      removeTileView(v)
-                      return
-                  }
-                  v.setOnClickListener(null)
-                  v.isClickable = false
-                  v.animate().scaleX(0.6f).scaleY(0.15f).setDuration(160L).setInterpolator(easeClose).withEndAction {
-                      removeTileView(v)
-                  }.start()
-              }
-
-              private fun closeNow() {
-                  handler.removeCallbacks(tick)
-                  val v = view
-                  openId = null
-                  content = null
-                  if (v != null) {
-                      v.animate().cancel()
-                      removeTileView(v)
-                  }
-              }
-
-              private fun removeTileView(v: TileView) {
-                  try {
-                      wm.removeView(v)
-                  } catch (e: Exception) {
-                  }
-                  if (view === v) {
-                      view = null
-                      lp = null
-                  }
-              }
-
-              private fun layoutTile(t: Tile, relayout: Boolean) {
-                  val bl = barLp() ?: return
-                  val l = lp ?: return
-                  val v = view ?: return
-                  val w = (t.w * d).toInt()
-                  val h = (t.h * d).toInt()
-                  val r = bar.hits[t.trigger]
-                  val cx = if (r != null) bl.x + (r.left + r.right) / 2f else bl.x + bl.width / 2f
-                  val m = (8f * d).toInt()
-                  val x = (cx - w / 2f + t.shiftX * d).toInt().coerceIn(m, maxOf(m, screenW() - w - m))
-                  l.x = x
-                  l.y = bl.y + bl.height + (t.gap * d).toInt()
-                  l.width = maxOf(1, w)
-                  l.height = maxOf(1, h)
-                  v.pivotX = (cx - x).coerceIn(0f, w.toFloat())
-                  v.pivotY = 0f
-                  v.bg = t.bg
-                  v.bc = t.borderColor
-                  v.bw = t.borderW
-                  v.radius = t.radius
-                  v.ts = t.textSize
-                  v.bold = t.bold
-                  v.invalidate()
-                  if (relayout) {
-                      try {
-                          wm.updateViewLayout(v, l)
-                      } catch (e: Exception) {
-                      }
-                      val s = sig(t)
-                      if (s != contentSig) {
-                          contentSig = s
-                          content = t.contentMod()
-                          refreshText()
-                      }
-                  }
-              }
-
-              private fun refreshText() {
-                  val v = view ?: return
-                  val m = content ?: return
-                  val oid = openId ?: return
-                  val t = Store.cfg.tiles.firstOrNull { it.id == oid } ?: return
-                  val mv = engine.compute(m)
-                  v.text = if (mv.text.isEmpty()) "—" else mv.text
-                  v.fg = if (t.autoColor) mv.led else t.fg
-                  v.invalidate()
-              }
-
-              fun stop() {
-                  closeNow()
-                  for (k in triggers.keys.toList()) removeTrigger(k)
-                  active = false
-              }
-          }
-          KOTLIN_EOF
 
           cat > app/src/main/java/com/example/island/BarController.kt <<'KOTLIN_EOF'
           package com.example.island
@@ -5466,19 +5177,6 @@ jobs:
               private var lastOff = false
               private var lastAod = false
               private var haloAnim: ValueAnimator? = null
-
-              /** Tuiles tiroir : zones d'appui sur les infos de la barre, et tuile qui s'ouvre juste en dessous */
-              private val tiles = TileHost(
-                  svc, wm, bar, engine, handler, d,
-                  { w, h, t -> makeLp(w, h, t) },
-                  { barLp },
-                  { screenRot() },
-                  { portraitSize()[0] }
-              )
-
-              init {
-                  bar.onHits = { tiles.sync() }
-              }
 
               /** Choix fait d'un appui sur l'encoche : 1 masque forcé, 0 masque enlevé, -1 automatique */
               @Volatile
@@ -5623,7 +5321,6 @@ jobs:
               }
 
               fun stop() {
-                  tiles.stop()
                   engine.stop()
                   haloFxStop()
                   if (added) {
@@ -5711,7 +5408,6 @@ jobs:
 
                   updateVisibility()
                   refresh()
-                  tiles.sync()
               }
 
               fun refresh() {
@@ -5725,7 +5421,7 @@ jobs:
                   st == Display.STATE_DOZE || st == Display.STATE_DOZE_SUSPEND ||
                       (st != Display.STATE_OFF && !pm.isInteractive)
 
-              /** En AOD : la barre, le halo, l'encoche et les tuiles disparaissent complètement (instantané), les mesures s'arrêtent */
+              /** En AOD : la barre, le halo et l'encoche disparaissent complètement (instantané), les mesures s'arrêtent */
               private fun hideForAod() {
                   manual = -1
                   if (!lastOff) {
@@ -5741,7 +5437,6 @@ jobs:
                   notch.visibility = View.INVISIBLE
                   bar.syncAnim()
                   halo.syncAnim()
-                  tiles.setActive(false)
                   engine.stop()
                   lastAod = true
               }
@@ -5786,7 +5481,6 @@ jobs:
                   notch.visibility = if (!off || maskTap) View.VISIBLE else View.INVISIBLE
                   bar.syncAnim()
                   halo.syncAnim()
-                  tiles.setActive(!off && st != Display.STATE_OFF)
 
                   // écran éteint : on arrête les mesures pour ne pas consommer de batterie
                   if (off || st == Display.STATE_OFF) engine.stop() else engine.start()
@@ -5847,11 +5541,6 @@ jobs:
                   })
                   haloAnim = a
                   a.start()
-              }
-
-              /** Bouton « Tester » d'une tuile tiroir : l'ouvre tout de suite */
-              fun testTile(id: String) {
-                  tiles.open(id)
               }
 
               /** Bouton « Tester le rallumage du halo » : le halo s'éteint puis se rallume avec l'effet */
@@ -6040,10 +5729,6 @@ jobs:
 
               fun testHalo() {
                   controller?.testHalo()
-              }
-
-              fun testTile(id: String) {
-                  controller?.testTile(id)
               }
 
               fun detect(cb: (IntArray?) -> Unit) {
@@ -6319,7 +6004,7 @@ jobs:
               private lateinit var tabRow: LinearLayout
               private var tab = 0
               private val handler = Handler(Looper.getMainLooper())
-              private val tabNames = listOf("🎨 Forme", "🖌️ Style", "🎯 Objectif", "🧩 Infos", "⚙️ Options", "🌈 Couleurs", "📊 Historique 5G", "🙈 Infos cachées", "🗂️ Tiroirs")
+              private val tabNames = listOf("🎨 Forme", "🖌️ Style", "🎯 Objectif", "🧩 Infos", "⚙️ Options", "🌈 Couleurs", "📊 Historique 5G", "🙈 Infos cachées")
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
@@ -6481,112 +6166,6 @@ jobs:
                   }
               }
 
-              // ---------------------------------------------------------------- TIROIRS
-
-              private fun tabTiles(): View {
-                  val c = Store.cfg
-                  val b = ui.vbox()
-                  b.addView(ui.section("Tuiles tiroir"))
-                  b.addView(ui.hint("Appuie sur une info de la barre (par exemple l'heure) : une tuile s'ouvre juste en dessous. Elle se referme toute seule après la durée choisie, ou quand tu appuies dessus. Un glissement vers le bas depuis l'info ouvre toujours le panneau de notifications."))
-                  for (t in c.tiles.toList()) b.addView(tileCard(t))
-                  b.addView(ui.button("➕ Ajouter une tuile") { addTile() })
-                  return b
-              }
-
-              private fun tileCard(t: Tile): View {
-                  val card = LinearLayout(this)
-                  card.orientation = LinearLayout.VERTICAL
-                  card.background = ui.round(Pal.CARD, 14)
-                  card.setPadding(ui.dp(14), ui.dp(8), ui.dp(14), ui.dp(12))
-                  val clp = LinearLayout.LayoutParams(ui.MATCH, ui.WRAP)
-                  clp.setMargins(0, ui.dp(10), 0, 0)
-                  card.layoutParams = clp
-
-                  card.addView(ui.tv(t.sourceKind.icon + "  " + t.name, 16f, Pal.TXT))
-                  card.addView(ui.toggle("Activée", { t.enabled }, { t.enabled = it }))
-                  card.addView(ui.edit("Nom", { t.name }, { t.name = it }))
-                  card.addView(ui.button("S'ouvre quand j'appuie sur : " + t.triggerKind.icon + " " + t.triggerKind.title) { pickTileTrigger(t) })
-                  card.addView(ui.button("Contenu : " + t.sourceKind.icon + " " + t.sourceKind.title) { pickTileSource(t) })
-                  val k = t.sourceKind
-                  if (k.opts.isNotEmpty()) {
-                      card.addView(ui.chips("Format", k.opts, { t.option.coerceIn(0, k.opts.size - 1) }, { t.option = it }))
-                  }
-                  if (k == Kind.CUSTOM) {
-                      card.addView(ui.edit("Texte affiché", { t.custom }, { t.custom = it }))
-                  }
-                  card.addView(ui.slider("Se ferme après (0 = reste ouverte)", 0, 60, { t.secs }, { t.secs = it }, " s"))
-                  card.addView(ui.slider("Largeur", 60, 320, { t.w }, { t.w = it }, " dp"))
-                  card.addView(ui.slider("Hauteur", 24, 140, { t.h }, { t.h = it }, " dp"))
-                  card.addView(ui.slider("Distance sous la barre", 0, 60, { t.gap }, { t.gap = it }, " dp"))
-                  card.addView(ui.slider("Décalage horizontal", -200, 200, { t.shiftX }, { t.shiftX = it }, " dp"))
-                  card.addView(ui.slider("Arrondi", 0, 70, { t.radius }, { t.radius = it }, " dp"))
-                  card.addView(ui.slider("Taille du texte", 10, 64, { t.textSize }, { t.textSize = it }, " sp"))
-                  card.addView(ui.toggle("Texte en gras", { t.bold }, { t.bold = it }))
-                  card.addView(ui.toggle("Texte de la couleur de l'info", { t.autoColor }, { t.autoColor = it }))
-                  card.addView(ui.colorRow("Couleur du fond", { t.bg }, { t.bg = it }, true))
-                  card.addView(ui.colorRow("Couleur du texte", { t.fg }, { t.fg = it }, false))
-                  card.addView(ui.slider("Épaisseur de la bordure", 0, 8, { t.borderW }, { t.borderW = it }, " dp"))
-                  card.addView(ui.colorRow("Couleur de la bordure", { t.borderColor }, { t.borderColor = it }, true))
-                  card.addView(ui.buttons(listOf("▶ Tester", "📄 Dupliquer", "🗑️ Supprimer")) { i ->
-                      when (i) {
-                          0 -> IslandAccessibilityService.instance?.testTile(t.id)
-                          1 -> {
-                              val cp = Tile(JSONObject(t.j.toString()))
-                              cp.j.put("id", Tile.newId())
-                              cp.j.put("name", t.name + " (copie)")
-                              Store.cfg.tiles.add(cp)
-                              Store.rev++
-                              commit()
-                              rebuild()
-                          }
-                          else -> {
-                              Store.cfg.tiles.remove(t)
-                              Store.rev++
-                              commit()
-                              rebuild()
-                          }
-                      }
-                  })
-                  return card
-              }
-
-              private fun pickTileTrigger(t: Tile) {
-                  val kinds = Store.cfg.mods.map { it.kind }.filter { it != Kind.SPACER }.distinct()
-                  val names = Array(kinds.size) { kinds[it].icon + "  " + kinds[it].title }
-                  AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                      .setTitle("Info qui ouvre la tuile")
-                      .setItems(names) { _, which ->
-                          t.trigger = kinds[which].name
-                          commit()
-                          rebuild()
-                      }
-                      .show()
-              }
-
-              private fun pickTileSource(t: Tile) {
-                  val kinds = Kind.values().filter { it != Kind.SPACER }
-                  val names = Array(kinds.size) { kinds[it].icon + "  " + kinds[it].title }
-                  AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                      .setTitle("Contenu de la tuile")
-                      .setItems(names) { _, which ->
-                          val nk = kinds[which]
-                          t.source = nk.name
-                          t.option = if (nk == Kind.TIME) 2 else 0
-                          commit()
-                          rebuild()
-                      }
-                      .show()
-              }
-
-              private fun addTile() {
-                  val c = Store.cfg
-                  val trig = c.mods.map { it.kind }.firstOrNull { k -> k != Kind.SPACER && c.tiles.none { it.triggerKind == k } } ?: Kind.TIME
-                  c.tiles.add(Tile.create("Nouvelle tuile", trig, trig, if (trig == Kind.TIME) 2 else 0, 10))
-                  Store.rev++
-                  commit()
-                  rebuild()
-              }
-
               // ---------------------------------------------------------------- INFOS CACHÉES
 
               private fun tabMask(): View {
@@ -6670,7 +6249,6 @@ jobs:
                       5 -> scroll(tabColors())
                       6 -> scroll(tabHistory())
                       7 -> scroll(tabMask())
-                      8 -> scroll(tabTiles())
                       else -> scroll(tabOptions())
                   }
                   content.addView(v, FrameLayout.LayoutParams(ui.MATCH, ui.MATCH))
@@ -6847,6 +6425,40 @@ jobs:
                   val b = ui.vbox()
                   b.addView(ui.section("Fond de la barre"))
                   b.addView(ui.colorRow("Couleur (avec transparence)", { c.fill }, { c.fill = it }))
+
+                  b.addView(ui.section("Dégradé de la barre"))
+                  b.addView(ui.toggle("Activer le dégradé", { c.barGradOn }, { c.barGradOn = it }) { rebuild() })
+                  if (c.barGradOn) {
+                      b.addView(ui.hint("Le dégradé se pose sur la couleur de fond ci-dessus : baisse son opacité pour laisser transparaître le fond."))
+                      b.addView(ui.chips("Forme", listOf("➡️ Linéaire", "◎ Radial", "🌀 Balayage"), { c.barGradType }, { c.barGradType = it }) { rebuild() })
+                      b.addView(ui.chips("Nombre de couleurs", listOf("2", "3", "4", "5", "6"), { c.barGradCount - 2 }, { c.barGradCount = it + 2 }) { rebuild() })
+                      for (gi in 0 until c.barGradCount) {
+                          b.addView(ui.colorRow("Couleur " + (gi + 1), { c.barGradColor(gi) }, { c.setBarGradColor(gi, it) }))
+                      }
+                      b.addView(ui.toggle("Fondu entre les couleurs (sinon bandes nettes)", { c.barGradSmooth }, { c.barGradSmooth = it }))
+                      b.addView(ui.chips("Motif", listOf("Simple", "Boucle", "Aller-retour"), { c.barGradMode }, { c.barGradMode = it }) { rebuild() })
+                      b.addView(ui.hint("Simple : de la première à la dernière couleur. Boucle : la dernière rejoint la première. Aller-retour : les couleurs repartent en sens inverse. Boucle et Aller-retour se répètent et peuvent défiler."))
+                      if (c.barGradType == 0) {
+                          b.addView(ui.slider("Direction (0° = vers la droite, 90° = vers le bas)", 0, 360, { c.barGradAngle }, { c.barGradAngle = it }, "°"))
+                      } else {
+                          b.addView(ui.slider("Centre : position horizontale", 0, 100, { c.barGradCx }, { c.barGradCx = it }, " %"))
+                          b.addView(ui.slider("Centre : position verticale", 0, 100, { c.barGradCy }, { c.barGradCy = it }, " %"))
+                          if (c.barGradType == 2) {
+                              b.addView(ui.slider("Position de départ", 0, 360, { c.barGradAngle }, { c.barGradAngle = it }, "°"))
+                          }
+                      }
+                      if (c.barGradMode != 0) {
+                          b.addView(ui.slider("Répétitions du motif", 1, 6, { c.barGradRep }, { c.barGradRep = it }))
+                          b.addView(ui.toggle("Animer le dégradé (défile ou tourne)", { c.barGradAnim }, { c.barGradAnim = it }) { rebuild() })
+                          if (c.barGradAnim) {
+                              b.addView(ui.slider("Durée d'un cycle", 1, 30, { c.barGradSecs.coerceAtMost(30) }, { c.barGradSecs = it }, " s"))
+                              b.addView(ui.toggle("Sens inverse", { c.barGradReverse }, { c.barGradReverse = it }))
+                          }
+                      }
+                      b.addView(ui.slider("Opacité du dégradé", 0, 100, { c.barGradAlpha }, { c.barGradAlpha = it }, " %"))
+                      b.addView(ui.toggle("Appliquer aussi au contour", { c.barGradBorder }, { c.barGradBorder = it }))
+                  }
+
                   b.addView(ui.section("Contour"))
                   b.addView(ui.colorRow("Couleur du contour", { c.border }, { c.border = it }))
                   b.addView(ui.slider("Épaisseur", 0, 8, { c.borderW }, { c.borderW = it }, " dp"))
@@ -6854,6 +6466,11 @@ jobs:
                   b.addView(ui.slider("Espace entre les infos", 0, 30, { c.spacing }, { c.spacing = it }, " dp"))
                   b.addView(ui.slider("Marge sur les bords", 0, 40, { c.padEdge }, { c.padEdge = it }, " dp"))
                   b.addView(ui.section("Police"))
+                  b.addView(ui.toggle("Une seule couleur pour le texte de toutes les infos", { c.fontOn }, { c.fontOn = it }) { rebuild() })
+                  if (c.fontOn) {
+                      b.addView(ui.colorRow("Couleur de la police", { c.fontColor }, { c.fontColor = it }))
+                      b.addView(ui.hint("Remplace la couleur réglée info par info, y compris la couleur automatique (signal, batterie…). Les LED et les symboles dessinés gardent leurs couleurs."))
+                  }
                   b.addView(ui.slider("Taille de toutes les polices", 50, 200, { c.fontScale }, { c.fontScale = it }, " %"))
                   b.addView(ui.hint("Agrandit ou réduit le texte de toutes les infos d'un coup (100 % = tailles réglées info par info). Si la barre est pleine, le texte se réduit tout seul : élargis alors la barre dans l'onglet Forme."))
                   b.addView(ui.slider("Position verticale de toute la ligne", -30, 30, { c.lineY }, { c.lineY = it }, " dp"))
@@ -7407,12 +7024,21 @@ jobs:
               namespace = "com.example.island"
               compileSdk = 34
 
+              signingConfigs {
+                  getByName("debug") {
+                      storeFile = rootProject.file("ci.jks")
+                      storePassword = "android"
+                      keyAlias = "androiddebugkey"
+                      keyPassword = "android"
+                  }
+              }
+
               defaultConfig {
                   applicationId = "com.example.island"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 53
-                  versionName = "3.15.0"
+                  versionCode = 55
+                  versionName = "3.16.1"
               }
 
               compileOptions {
@@ -7532,6 +7158,57 @@ jobs:
           rootProject.name = "CustomIsland"
           include(":app")
           KOTLIN_EOF
+      - name: Clé de signature fixe (permet de mettre à jour sans désinstaller)
+        run: |
+          base64 -d > ci.jks <<'B64_EOF'
+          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
+          B64_EOF
       - name: Build debug APK
         run: |
           set -o pipefail
