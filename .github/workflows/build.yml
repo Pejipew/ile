@@ -1,5 +1,5 @@
 name: Build APK
-run-name: Build APK 3.16.1 (${{ github.sha }})
+run-name: Build APK 3.17.0 (${{ github.sha }})
 
 on:
   push:
@@ -687,6 +687,34 @@ jobs:
                       p("fill", v)
                   }
 
+              /** ---- Glisser sur la barre pour la cacher ---- */
+              var barSwipeOn: Boolean
+                  get() = gb("swon", true)
+                  set(v) {
+                      p("swon", v)
+                  }
+
+              /** 0 gauche ou droite, 1 gauche seulement, 2 droite seulement */
+              var barSwipeDir: Int
+                  get() = gi("swdir", 0).coerceIn(0, 2)
+                  set(v) {
+                      p("swdir", v)
+                  }
+
+              /** Distance du glissé, en dp */
+              var barSwipeDist: Int
+                  get() = gi("swd", 40).coerceIn(10, 200)
+                  set(v) {
+                      p("swd", v)
+                  }
+
+              /** Réapparition de la barre au bout de n secondes (0 : à l'extinction de l'écran) */
+              var barSwipeSecs: Int
+                  get() = gi("sws", 10).coerceIn(0, 120)
+                  set(v) {
+                      p("sws", v)
+                  }
+
               /** ---- Dégradé de la barre ---- */
               var barGradOn: Boolean
                   get() = gb("bgon", false)
@@ -923,6 +951,13 @@ jobs:
                   get() = gi("hag", 2)
                   set(v) {
                       p("hag", v)
+                  }
+
+              /** Opacité du halo, de 0 à 100 % */
+              var haloAlpha: Int
+                  get() = gi("hal", 100).coerceIn(0, 100)
+                  set(v) {
+                      p("hal", v)
                   }
 
               var haloGlow: Int
@@ -4166,7 +4201,7 @@ jobs:
                       val b = engine.batt()
                       color = if (b.plugged) tc("halo_charge", Pal.GREEN) else if (b.pct <= 15) tc("halo_low", Pal.RED) else c.haloColor
                   }
-                  val baseAlpha = Color.alpha(color)
+                  val baseAlpha = Color.alpha(color) * c.haloAlpha / 100
 
                   p.shader = null
                   p.pathEffect = null
@@ -4223,8 +4258,6 @@ jobs:
               }
           }
           KOTLIN_EOF
-          mkdir -p app/src/main/java/com/example/island
-          mkdir -p app/src/main/java/com/example/island
           mkdir -p app/src/main/java/com/example/island
           cat > app/src/main/java/com/example/island/PointShape.kt <<'KOTLIN_EOF'
           package com.example.island
@@ -5176,6 +5209,14 @@ jobs:
               private var lastRot = 0
               private var lastOff = false
               private var lastAod = false
+              
+              /** La barre a été écartée d'un glissé dessus : elle revient après un délai ou à l'extinction de l'écran */
+              private var swipeHidden = false
+              private var barTouchable = false
+              private var swipeX = 0f
+              private var swipeY = 0f
+              private var swipeDone = false
+              private val restoreSwipe = Runnable { showBarAfterSwipe() }
               private var haloAnim: ValueAnimator? = null
 
               /** Choix fait d'un appui sur l'encoche : 1 masque forcé, 0 masque enlevé, -1 automatique */
@@ -5199,6 +5240,12 @@ jobs:
 
               private val receiver = object : BroadcastReceiver() {
                   override fun onReceive(context: Context?, intent: Intent?) {
+                      if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                          handler.removeCallbacks(restoreSwipe)
+                          swipeHidden = false
+                          bar.animate().cancel()
+                          bar.alpha = 1f
+                      }
                       updateVisibility()
                       // l'état de l'écran (veille AOD) peut être mis à jour juste après la diffusion : on revérifie
                       for (ms in longArrayOf(150L, 400L, 1000L, 2500L)) handler.postDelayed({ updateVisibility() }, ms)
@@ -5294,6 +5341,8 @@ jobs:
                   val hl = makeLp(10, 10, false)
                   val nl = makeLp(10, 10, false)
                   lastOff = false
+                  swipeHidden = false
+                  barTouchable = false
                   lastRot = screenRot()
                   bar.fxReset()
                   bar.showInfos(0L, 0L)
@@ -5310,6 +5359,7 @@ jobs:
                       return
                   }
                   notch.setOnTouchListener { _, e -> notchGesture.onTouchEvent(e) }
+                  bar.setOnTouchListener { _, e -> barTouch(e) }
                   dm.registerDisplayListener(displayListener, handler)
                   val f = IntentFilter()
                   f.addAction(Intent.ACTION_SCREEN_ON)
@@ -5321,6 +5371,7 @@ jobs:
               }
 
               fun stop() {
+                  handler.removeCallbacks(restoreSwipe)
                   engine.stop()
                   haloFxStop()
                   if (added) {
@@ -5424,6 +5475,8 @@ jobs:
               /** En AOD : la barre, le halo et l'encoche disparaissent complètement (instantané), les mesures s'arrêtent */
               private fun hideForAod() {
                   manual = -1
+                  swipeHidden = false
+                  handler.removeCallbacks(restoreSwipe)
                   if (!lastOff) {
                       bar.hideInfos(0L)
                       lastOff = true
@@ -5435,6 +5488,7 @@ jobs:
                   halo.alpha = 1f
                   halo.visibility = View.INVISIBLE
                   notch.visibility = View.INVISIBLE
+                  syncBarTouch(false)
                   bar.syncAnim()
                   halo.syncAnim()
                   engine.stop()
@@ -5452,10 +5506,12 @@ jobs:
                   }
 
                   // la barre revient (écran de verrouillage ou déverrouillage) : les infos reviennent avec leur effet juste après
-                  if (bar.visibility != View.VISIBLE) {
+                  val barVis = if (swipeHidden) View.INVISIBLE else View.VISIBLE
+                  if (bar.visibility != barVis) {
                       bar.alpha = 1f
-                      bar.visibility = View.VISIBLE
+                      bar.visibility = barVis
                   }
+                  syncBarTouch(c.barSwipeOn && !swipeHidden)
                   val locked = st == Display.STATE_ON && km.isKeyguardLocked
 
                   // les infos disparaissent (la barre nue reste) dans les applis choisies et sur appui sur l'encoche
@@ -5592,6 +5648,67 @@ jobs:
               }
 
               /** Appui sur l'encoche : fait apparaître le masque s'il est caché, l'enlève s'il est affiché (jusqu'au prochain changement d'appli) */
+              /** Doigt sur la barre : glissé vers le bas = panneau de notifications, glissé sur le côté = la barre disparaît */
+              private fun barTouch(e: MotionEvent): Boolean {
+                  val c = Store.cfg
+                  when (e.actionMasked) {
+                      MotionEvent.ACTION_DOWN -> {
+                          swipeX = e.rawX
+                          swipeY = e.rawY
+                          swipeDone = false
+                      }
+                      MotionEvent.ACTION_MOVE -> if (!swipeDone) {
+                          val rot = screenRot()
+                          val dx = e.rawX - swipeX
+                          val dy = e.rawY - swipeY
+                          val along = if (rot == 0 || rot == 2) dx else dy
+                          val across = if (rot == 0 || rot == 2) dy else dx
+                          if (rot == 0 && across > 10f * d && across > Math.abs(along)) {
+                              swipeDone = true
+                              svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+                          } else if (Math.abs(along) > c.barSwipeDist * d && Math.abs(along) > Math.abs(across) * 1.5f) {
+                              val ok = c.barSwipeDir == 0 || (c.barSwipeDir == 1 && along < 0f) || (c.barSwipeDir == 2 && along > 0f)
+                              if (ok) {
+                                  swipeDone = true
+                                  hideBarBySwipe()
+                              }
+                          }
+                      }
+                  }
+                  return true
+              }
+              
+              private fun hideBarBySwipe() {
+                  handler.removeCallbacks(restoreSwipe)
+                  val secs = Store.cfg.barSwipeSecs
+                  bar.animate().cancel()
+                  bar.animate().alpha(0f).setDuration(180L).withEndAction {
+                      swipeHidden = true
+                      updateVisibility()
+                      if (secs > 0) handler.postDelayed(restoreSwipe, secs * 1000L)
+                  }.start()
+              }
+              
+              private fun showBarAfterSwipe() {
+                  handler.removeCallbacks(restoreSwipe)
+                  if (!swipeHidden) return
+                  swipeHidden = false
+                  updateVisibility()
+                  if (bar.visibility == View.VISIBLE) {
+                      bar.alpha = 0f
+                      bar.animate().alpha(1f).setDuration(220L).start()
+                  }
+              }
+              
+              /** La fenêtre de la barre ne capte les doigts que si le glissé est actif et que la barre est visible (sinon tout passe au travers) */
+              private fun syncBarTouch(want: Boolean) {
+                  if (want == barTouchable) return
+                  val lp = barLp ?: return
+                  barTouchable = want
+                  setTouchable(lp, want)
+                  try { wm.updateViewLayout(bar, lp) } catch (e: Exception) {}
+              }
+              
               private fun toggleMask() {
                   manual = if (lastOff) 0 else 1
                   updateVisibility()
@@ -6471,6 +6588,15 @@ jobs:
                       b.addView(ui.colorRow("Couleur de la police", { c.fontColor }, { c.fontColor = it }))
                       b.addView(ui.hint("Remplace la couleur réglée info par info, y compris la couleur automatique (signal, batterie…). Les LED et les symboles dessinés gardent leurs couleurs."))
                   }
+
+                  b.addView(ui.section("Glisser sur la barre"))
+                  b.addView(ui.toggle("Cacher la barre en glissant dessus sur le côté", { c.barSwipeOn }, { c.barSwipeOn = it }) { rebuild() })
+                  if (c.barSwipeOn) {
+                      b.addView(ui.chips("Sens du glissé", listOf("↔️ Gauche ou droite", "⬅️ Gauche", "➡️ Droite"), { c.barSwipeDir }, { c.barSwipeDir = it }))
+                      b.addView(ui.slider("Distance du glissé", 10, 150, { c.barSwipeDist.coerceAtMost(150) }, { c.barSwipeDist = it }, " dp"))
+                      b.addView(ui.slider("Réapparaît après (0 = à l'extinction de l'écran)", 0, 120, { c.barSwipeSecs }, { c.barSwipeSecs = it }, " s"))
+                      b.addView(ui.hint("Un glissé vers le bas sur la barre ouvre toujours le panneau de notifications (il s'ouvre d'un coup, sans suivre le doigt). Un simple appui sur la barre ne fait rien."))
+                  }
                   b.addView(ui.slider("Taille de toutes les polices", 50, 200, { c.fontScale }, { c.fontScale = it }, " %"))
                   b.addView(ui.hint("Agrandit ou réduit le texte de toutes les infos d'un coup (100 % = tailles réglées info par info). Si la barre est pleine, le texte se réduit tout seul : élargis alors la barre dans l'onglet Forme."))
                   b.addView(ui.slider("Position verticale de toute la ligne", -30, 30, { c.lineY }, { c.lineY = it }, " dp"))
@@ -6533,6 +6659,7 @@ jobs:
                           b.addView(ui.slider("Épaisseur", 1, 12, { c.haloW }, { c.haloW = it }, " dp"))
                           b.addView(ui.slider("Écart avec l'objectif", 0, 20, { c.haloGap }, { c.haloGap = it }, " dp"))
                           b.addView(ui.slider("Lueur", 0, 30, { c.haloGlow }, { c.haloGlow = it }, " dp"))
+                          b.addView(ui.slider("Transparence : opacité du halo", 0, 100, { c.haloAlpha }, { c.haloAlpha = it }, " %"))
                           b.addView(ui.toggle("Réactif : vert en charge, rouge si batterie faible", { c.haloReactive }, { c.haloReactive = it }))
                           b.addView(ui.slider("Vitesse de rotation (durée d'un tour)", 500, 5000, { c.haloSpeed }, { c.haloSpeed = it }, " ms"))
 
@@ -7037,8 +7164,8 @@ jobs:
                   applicationId = "com.example.island"
                   minSdk = 26
                   targetSdk = 34
-                  versionCode = 55
-                  versionName = "3.16.1"
+                  versionCode = 56
+                  versionName = "3.17.0"
               }
 
               compileOptions {
